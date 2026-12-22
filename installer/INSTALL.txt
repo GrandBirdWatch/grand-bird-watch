@@ -1,0 +1,27 @@
+Grand Bird Watch for GTA VI (Windows x64)
+
+Extract the entire ZIP outside the game. Close the game and VODKA, then run
+Install Grand Bird Watch.cmd. If asked, paste the folder containing vodka.exe and
+the original GTA VI folder. The Progress card is enabled on first install.
+Dependencies and conflicts are checked before any files are installed.
+
+A ZIP for local use has a package folder with the prepared files. The
+installer-only ZIP works with a prepared package placed in that folder or
+supplied with --package. Keep local builds that contain game assets private.
+
+Install Grand Bird Watch.cmd --runner "D:\VODKA" --game "D:\Games\GTA VI"
+Install Grand Bird Watch.cmd check-deps --runner "D:\VODKA"
+Install Grand Bird Watch.cmd check --runner "D:\VODKA"
+Install Grand Bird Watch.cmd remove --runner "D:\VODKA"
+
+The optional --no-grid switch skips the Progress card for a fresh install.
+With an existing receipt, the installer updates supported files in place
+and keeps the installed grid selection. Close the game before removal.
+
+The game folders are read-only. A data/ttdb junction in the runner can point
+to the game's texture data. The installer writes to the external runner only.
+
+Source and usage notes
+https://github.com/GrandBirdWatch/grand-bird-watch
+
+The included CPython runtime has its own licence in runtime/LICENSE.txt.
