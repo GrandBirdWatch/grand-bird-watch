@@ -57,26 +57,30 @@ int main(int argc, char** argv) {
     };
     const auto error = plan_all(files, reader, plans, log);
     for (auto& line : log) std::cout << line << "\n";
-    if (!error.empty() || files.size() != 3 || plans.size() != 1) return 9;
+    if (!error.empty() || files.size() != 12 || plans.size() != 1) return 9;
     const auto& plan = plans.front();
-    if (plan.added != 3 || plan.replaced || plan.spans.size() != 3 ||
-        plan.keys.size() != original.keys.size() + 3 ||
+    if (plan.added != 12 || plan.replaced || plan.spans.size() != 12 ||
+        plan.keys.size() != original.keys.size() + 12 ||
         !std::equal(original.keys.begin(), original.keys.end(), plan.keys.begin()) ||
         !std::equal(original.records.begin(), original.records.end(), plan.records.begin()) ||
         !std::equal(original.chunks.begin(), original.chunks.end()-1, plan.new_chunks.begin())) return 10;
     StreamIndex stream;
     const auto stats = stream.scan(mods / "stream");
     if (stats.skipped_stem_collisions != 0) return 4;
-    const std::string bird = "crb_kingfisher_m_00";
-    std::set<std::string> expected{bird + ".zkit", "crb_kingfisher_rig_00.zft"};
-    for (const auto* part : {"body", "feather", "teeth"})
-        for (const auto* lod : {"", "+hi", "+lo"})
-            expected.insert(bird + "_" + part + "_00" + lod + ".zdd");
+    std::set<std::string> expected;
+    for (const auto* species : {"kingfisher","nightheron","blackbird","nightjar"}) {
+        const auto bird = std::string("crb_") + species + "_m_00";
+        expected.insert(bird + ".zkit");
+        expected.insert(std::string("crb_") + species + "_rig_00.zft");
+        for (const auto* part : {"body", "feather", "teeth"})
+            for (const auto* lod : {"", "+hi", "+lo"})
+                expected.insert(bird + "_" + part + "_00" + lod + ".zdd");
+    }
     for (const auto& item : stream.snapshot_entries()) {
-        if (!item.stem.starts_with("crb_kingfisher_")) continue;
+        if (!item.stem.starts_with("crb_")) continue;
         if (expected.erase(item.stem + "." + item.ext) != 1 ||
             !is_early_addon_path(item.local_utf8_path) || item.file_size <= 16) return 5;
     }
     if (!expected.empty()) return 6;
-    std::cout << "PASS: 6 VISE paths, 11 early add-ons and no full TTDB redirect.\n";
+    std::cout << "PASS: 6 VISE paths, 44 early add-ons and no full TTDB redirect.\n";
 }

@@ -29,6 +29,9 @@ BASES = {
 }
 
 
+KIT_BASE = BASES["mods/platform/packs/base/data/kitped_definitions.zmt"]
+
+
 def cache():
     parent = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".cache"))
     return outside_game(parent / "GrandBirdWatch" / "tables" / "1.0.2.1")
@@ -50,6 +53,15 @@ def encode(base, result):
     # other edits are fixed-width differences (counts, indexes and footer).
     growth = len(result) - len(base)
     require(0 <= growth < MAX_PATCH, "Unexpected table growth")
+    # The kit map's empty slots can match eight bytes 512 bytes apart.
+    # Its rows are appended immediately before LSCH, unlike the stats table.
+    base_hash = sha256(base).hexdigest()
+    kit = base_hash == KIT_BASE
+    boundary = int.from_bytes(base[4:8], "big") if kit else None
+    if kit:
+        require(base[boundary:boundary+4] == result[boundary+growth:boundary+growth+4] == b"LSCH",
+                "Unexpected kit footer")
+
     pos = shift = 0
     edits = []
     while pos < len(base):
@@ -59,7 +71,8 @@ def encode(base, result):
         if base[pos] == result[pos+shift]:
             pos += 1
             continue
-        if growth and not shift and base[pos:pos+8] == result[pos+growth:pos+growth+8]:
+        if growth and not shift and (pos == boundary if kit else
+                                     base[pos:pos+8] == result[pos+growth:pos+growth+8]):
             edits.append([pos, 0, result[pos:pos+growth].hex()])
             shift = growth
             continue
@@ -71,7 +84,7 @@ def encode(base, result):
         require(len(edits) <= 256, "Unexpected number of edits")
     if growth and not shift:
         edits.append([len(base), 0, result[len(base):].hex()])
-    raw = json.dumps({"version": 1, "base": sha256(base).hexdigest(),
+    raw = json.dumps({"version": 1, "base": base_hash,
                       "result": sha256(result).hexdigest(), "edits": edits},
                      separators=(",", ":")).encode()
     require(len(raw) <= MAX_PATCH, "Table patch exceeds size limit")

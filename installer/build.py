@@ -23,9 +23,13 @@ def assemble(output, runtime, package=None):
         "LICENSE": ROOT / "LICENSE",
         "THIRD_PARTY.md": ROOT / "THIRD_PARTY.md",
     }
-    for name in ("manage.py", "deploy.py", "textures.py", "table_delta.py"):
+    for name in ("manage.py", "deploy.py", "textures.py", "table_delta.py", "flock.py"):
         files[f"app/{name}"] = k.ROOT / name
-    for name in ("kingfisher/runtime/XC476785.md", "kingfisher/runtime/XC758306.md"):
+    for name in ("kingfisher/runtime/XC476785.md", "kingfisher/runtime/XC758306.md", "kingfisher/runtime/XC815589.md",
+            "kingfisher/runtime/XC1180530.md", "kingfisher/runtime/XC1136970.md"):
+        files[name] = ROOT / name
+
+    for name in ("docs/FieldTest.zh-CN.md", "docs/MotionReferences.zh-CN.md"):
         files[name] = ROOT / name
 
     payload = {}

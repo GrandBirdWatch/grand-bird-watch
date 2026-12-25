@@ -1,4 +1,4 @@
--- The ASI supplies the same indexed positions it uses to land. Luau owns
+-- The ASI supplies stable species-specific keys and one page of candidate sites. Luau owns
 -- these blips so their cleanup can continue across native plugin reloads.
 local ui = require("game_ui")
 local visible, wanted = {}, {}
@@ -7,8 +7,8 @@ local verify = 0
 local lastCount, lastError
 -- Stock waypoint style keeps the debug pins out of custom pause-map filters.
 local waypoint = 0x85C4987B
-local raisedColor = vise.joaat("COLOR_GREEN")
-local shoreColor = vise.joaat("COLOR_YELLOW")
+local roostColor = vise.joaat("COLOR_GREEN")
+local activityColor = vise.joaat("COLOR_YELLOW")
 local function replace(rows)
     local upcoming = {}
     for _, row in ipairs(rows) do
@@ -59,7 +59,7 @@ vise.on_tick(function(dt)
             local id, why = ui.blip({
                 coords = {row[2], row[3], row[4]},
                 style = waypoint,
-                color = if row[5] == 1 then raisedColor else shoreColor,
+                color = if row[5] == 1 then roostColor else activityColor,
             })
             if not id then
                 if why~=lastError then vise.log("KingfisherPerches: blip failed " .. tostring(why)) end

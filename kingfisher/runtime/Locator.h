@@ -43,8 +43,10 @@ static void publish(const Marker& m) {
     marker=m;
     ReleaseSRWLockExclusive(&markerLock);
 }
+static void drawSpawnMap(const vise_draw_api_v1* draw);
 static void VISE_CALL drawLocator(void*,const vise_draw_api_v1* draw) {
     if(!draw || !draw->draw_text || !draw->draw_rect || !draw->draw_line) return;
+    drawSpawnMap(draw);
     AcquireSRWLockShared(&markerLock);
     const Marker m=marker;
     ReleaseSRWLockShared(&markerLock);
@@ -72,28 +74,21 @@ struct Locator {
     U since{};
     bool tracking{};
     char info[64]="Off";
-    void start(Entity e,U now) {
+    U kind{};
+    void start(Entity e,U now,U index=0) {
+        kind=index;
         target=e;since=now;tracking=e.valid();
         if(!tracking) {publish({});std::strcpy(info,"Not found");}
     }
-    void find(Entity player,U now) {
-        if(isKingfisher(target)) {start(target,now);return;}
-        Entity list[64]{},best{};
-        const V p=pos(player);
-        float nearest=INFINITY;
-        const auto n=nearby(player,list);
-        for(unsigned i=0;i<n;++i) if(isKingfisher(list[i])) {
-            const auto d=dist(p,pos(list[i]));
-            if(d<nearest) {nearest=d;best=list[i];}
-        }
-        start(best,now);
+    void off() {
+        tracking=false;target={};publish({});std::strcpy(info,"Off");
     }
     void update(Entity player,U now,bool active) {
         if(!tracking) return;
-        if(now-since>=60000 || !isKingfisher(target)) {
+        if(now-since>=60000 || !matchesBird(target,kind)) {
             const bool expired=now-since>=60000;
-            if(!expired) {target={};status("tracked bird no longer exists");}
-            tracking=false;publish({});
+            if(!expired) status("tracked bird no longer exists");
+            target={};tracking=false;publish({});
             std::strcpy(info,expired?"Off":"Bird lost");
             return;
         }
@@ -118,7 +113,7 @@ struct Locator {
         const float meters=dist(at,pos(player));
         const Visibility v(target);
         std::snprintf(info,sizeof info,"%s / %s / %.1f m",v.state(),direction,meters);
-        std::snprintf(m.text,sizeof m.text,"Kingfisher  %s  %.1f m",m.projected?v.state():direction,meters);
+        std::snprintf(m.text,sizeof m.text,"%s  %s  %.1f m",kind?species[kind].name:"Kingfisher",m.projected?v.state():direction,meters);
         publish(m);
     }
 };

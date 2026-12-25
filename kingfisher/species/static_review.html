@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Grand Bird Watch · 静态造型对照</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--ink:#edf4ed;--muted:#afc2be;--green:#b7e3bd;--stroke:#39504f;--ground:#102122}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}
+main{max-width:1640px;margin:0 auto;padding:24px clamp(14px,3.3vw,52px) 40px}
+header,.tools,.under,nav,.downloads,.modes,.adjust{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.tools,.under{justify-content:space-between}
+header{border-bottom:1px solid var(--stroke);padding:0 0 20px}
+h1{font-size:clamp(23px,2.25vw,34px);margin:0;font-weight:650;letter-spacing:.06em}
+.eyebrow{letter-spacing:.23em;font-size:12px;color:var(--green);font-weight:600}
+button,a{font:inherit;cursor:pointer;color:var(--ink)}
+button{border:1px solid transparent;background:transparent;padding:7px 16px;border-radius:4px}
+button[aria-pressed="true"]{background:var(--green);color:#122825;font-weight:650}
+button:hover{border-color:#84a698}
+nav,.modes{gap:3px}
+nav{font-size:18px}
+.modes{font-size:14px}
+.modes button{padding:5px 12px}
+.tools{margin:18px 0}
+#view{--pct:50%;display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr));position:relative}
+figure{position:relative;margin:0;overflow:hidden}
+figcaption{position:absolute;top:14px;left:14px;padding:4px 14px;background:#0c2020df;color:#fff;font-size:14px;border-radius:3px;letter-spacing:.12em}
+img{display:block;width:100%;user-select:none;-webkit-user-drag:none}
+#view:not(.side){display:block;margin:auto;width:min(100%,1080px);touch-action:none}
+#view:not(.side) #fg{position:absolute;inset:0}
+#view:not(.side) #fg figcaption{left:auto;right:14px}
+#view.wipe{cursor:ew-resize}
+.wipe #fg{clip-path:inset(0 0 0 var(--pct))}
+.wipe::after{content:'';width:2px;position:absolute;background:#efffea;top:0;bottom:0;left:var(--pct);box-shadow:0 0 1px 1px #18323050;pointer-events:none}
+.blend #fg{opacity:var(--opacity)}
+.adjust{justify-content:center;font-size:14px;color:var(--muted);margin:14px 0 0}
+input{width:min(480px,58%);accent-color:var(--green);cursor:pointer}
+[hidden]{display:none!important}
+.under{margin:16px 0 4px;color:var(--muted);font-size:14px}
+a{text-underline-offset:4px;text-decoration-color:#779d91}
+a:hover{color:var(--green)}
+aside{margin:22px 0 12px;border-top:1px solid var(--stroke);padding-top:20px}
+aside p{margin:3px 0 20px;color:var(--muted)}
+.downloads{gap:12px 25px}
+#calls:not(:empty){margin-top:15px;padding-top:15px;border-top:1px solid var(--stroke)}
+#calls a:first-child{color:var(--green);font-weight:650}
+#caption{font-size:18px;letter-spacing:.035em}
+small{color:var(--muted);display:block;margin-top:22px}
+@media(max-width:760px){main{padding-top:14px}header{gap:10px}.tools{margin:12px 0}.side#view{grid-template-columns:1fr}figcaption{top:6px;left:6px;font-size:12px}nav{font-size:16px}button{padding:5px 12px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div><div class="eyebrow">GRAND BIRD WATCH</div><h1>静态造型对照</h1></div>
+<nav id="bird" aria-label="鸟种"><button data-key="blackbird">乌鸫</button><button data-key="nightheron">夜鹭</button><button data-key="nightjar">普通夜鹰</button></nav>
+</header>
+<div class="tools">
+<nav id="crop" class="modes" aria-label="取景"><button data-key="head">眼、喙与头型</button><button data-key="body">全身与收翼</button></nav>
+<nav id="mode" class="modes" aria-label="对照方式"><button data-key="side">并排</button><button data-key="wipe">拖动分界</button><button data-key="blend">半透明叠看</button></nav>
+</div>
+<section id="view" class="side" aria-label="实拍与模型">
+<figure><img id="photo" alt="同种实拍"><figcaption>实拍</figcaption></figure>
+<figure id="fg"><img id="model" alt="离线三维渲染"><figcaption>模型</figcaption></figure>
+</section>
+<div class="adjust" id="slider" hidden><span id="left"></span><input aria-label="调节对照" type="range" id="slide" min="0" max="100" value="50"><span id="right"></span></div>
+<div class="under"><div id="align"></div><div><a id="source" target="_blank" rel="noopener"></a>　<a id="license" target="_blank" rel="noopener"></a>　裁切</div></div>
+<aside><div id="caption"></div><p id="detail"></p>
+<div class="downloads"><a id="plate">高清并排图</a><a id="angles">正面、前侧、侧后与背部</a><a id="other"></a><a id="mesh" download>静态模型 GLB</a><a id="alternate" download></a></div>
+<div class="downloads" id="calls" hidden><!-- nightjar --></div>
+</aside>
+<small>模型采用游戏资产的顶点与蒙皮。对照图使用正交视角与统一光照。羽毛边缘、遮挡、拍摄角度及个体差异会影响轮廓。实拍只作本地参照。</small>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const commons='https://commons.wikimedia.org/wiki/File:';
+const jotaka=['Kelvin Joshua Che','https://www.inaturalist.org/observations/98355127','BY-NC'];
+const birds={
+ blackbird:{name:'乌鸫',latin:'Turdus mandarinus',face:['Sun Jiao',commons+'Turdus_mandarinus.jpg','BY'],body:['zinogre',commons+'Chinese_Blackbird,_Zhengzhou,_Henan,_China_07.jpg','BY-SA'],
+ head:'从薄金色眼圈往前看，嘴角起于眼前下方，额羽和上喙在鼻孔后方形成一道浅凹。',whole:'对照颈背曲线、折翼末端和尾尖的位置。实拍中部分足趾被草叶遮挡，模型按双脚踩平地显示。'},
+ nightheron:{name:'夜鹭',latin:'Nycticorax nycticorax',face:['Rhododendrites',commons+'Black-crowned_night_heron_in_PP_(36492).jpg','BY-SA'],body:['ramidos',commons+'Nycticorax_nycticorax_457953189.jpg','BY'],
+ head:'沿嘴缝向后看红眼下方的嘴角，再核对额头白眉与黑冠边界。特写中鸟的颈部比全身照更舒展。',whole:'对照缩颈时黑冠与肩背的连接、蓝黑背羽覆盖范围、折翼和尾端。实拍栖在圆木上，模型为平地站姿。'},
+ nightjar:{name:'普通夜鹰',latin:'Caprimulgus jotaka',face:jotaka,body:jotaka,
+ head:'从喙尖回看，短钩露在额羽外，嘴裂向后延至眼下。模型保留了本地夜鸣视频中可见的白色喉斑。',whole:'对照伏姿的背线、低垂的长翼和贴近腹部的脚。这里取白天伏栖的体态，另附闭眼睡姿。'}
+};
+let bird=location.hash==='#nightjar'?'nightjar':'blackbird',crop='head',mode='side';
+function slide(){
+ const p=Number($('slide').value);
+ $('view').style.setProperty('--pct',p+'%');
+ $('view').style.setProperty('--opacity',String(p/100));
+}
+function update(){
+ const info=birds[bird],head=crop==='head',key=bird+'-'+crop;
+ const [author,href,license]=head?info.face:info.body;
+ const alt=bird==='nightjar'?'闭眼睡姿':'雌鸟外观';
+ const stem=bird+(bird==='nightjar'?'-sleep':'-female');
+ $('photo').src=key+'-photo.jpg';$('model').src=key+'-render.jpg';
+ $('view').className=mode;
+ $('slider').hidden=mode==='side';
+ $('left').textContent=mode==='wipe'?'模型':'实拍';
+ $('right').textContent=mode==='wipe'?'实拍':'模型';
+ $('source').href=href;$('source').textContent=author;
+ $('license').textContent='CC '+license+' 4.0';
+ $('license').href='https://creativecommons.org/licenses/'+license.toLowerCase()+'/4.0/';
+ $('align').textContent=head?'对齐眼心与喙尖，等比缩放并旋转视角。':'按喙尾横距等比缩放，头顶对齐。';
+ $('caption').textContent=info.name+'　/　'+info.latin;
+ $('detail').textContent=head?info.head:info.whole;
+ $('calls').hidden=bird!=='nightjar';
+ $('plate').href=key+'.jpg';$('angles').href=bird+'-views.jpg';
+ $('other').href=stem+'.png';$('other').textContent=alt;
+ $('mesh').href=bird+'.glb';$('alternate').href=stem+'.glb';$('alternate').textContent=alt+' GLB';
+ for(const [id,val] of Object.entries({bird,crop,mode})){
+  for(const btn of $(id).querySelectorAll('button'))btn.setAttribute('aria-pressed',String(btn.dataset.key===val));
+ }
+ slide();
+}
+for(const id of ['bird','crop','mode'])$(id).addEventListener('click',e=>{
+ const key=e.target.dataset.key;
+ if(!key)return;
+ if(id==='bird')bird=key;
+ if(id==='crop')crop=key;
+ if(id==='mode'){mode=key;$('slide').value=50}
+ update();
+});
+function drag(e){
+ const box=$('view').getBoundingClientRect();
+ $('slide').value=Math.max(0,Math.min(100,Math.round(100*(e.clientX-box.left)/box.width)));
+ slide();
+}
+$('view').onpointerdown=e=>{
+ if(mode==='side')return;
+ $('view').setPointerCapture(e.pointerId);drag(e);
+};
+$('view').onpointermove=e=>{if($('view').hasPointerCapture(e.pointerId))drag(e)};
+$('slide').oninput=slide;
+update();
+</script>
+</body>
+</html>

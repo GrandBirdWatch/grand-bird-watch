@@ -21,7 +21,8 @@ FEMALE_ALBEDO = f'{BIRD}_body_c0_001_ab.png'
 FEMALE_PREVIEW = 'crb_kingfisher_f_00.glb'  # preview file only, never a second ped
 PIECES = ('body', 'feather', 'teeth')
 LODS = ('+hi', '', '+lo')
-TEX_IDS = {'2a3699ba7863ecaf': 'body', 'c188c7fdd5f15778': 'feather'}
+TEX_IDS = {'2a3699ba7863ecaf': 'body', 'c188c7fdd5f15778': 'feather',
+           '03234f1184b6c338': 'body', '3b61e7f07332ce93': 'feather'}
 
 
 class Model:

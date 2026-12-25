@@ -229,6 +229,7 @@ class Installer(unittest.TestCase):
 
     def test_legacy_migration(self):
         old = k.LEGACY[1]
+        self.assertEqual(len(old), 30)
         for name in old:
             dest = self.runner / name
             dest.parent.mkdir(exist_ok=True, parents=True)
@@ -251,6 +252,88 @@ class Installer(unittest.TestCase):
         self.call("check")
         self.call("remove")
 
+    def single_bird(self, grid):
+        # The 0.7.0-beta.2 installer had six shared tables, eleven model
+        # files, five stream extras and three textures, plus the launch files.
+        self.assertEqual([len(paths) for paths in k.SINGLE], [28, 30])
+        names = k.SINGLE[int(grid)]
+        for name in names:
+            path = self.runner / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"single:" + name.encode())
+        records = k.hashes(self.runner, names)
+        (self.runner / k.RECEIPT).write_bytes(k.encode(records))
+        return records
+
+    def test_single_bird_upgrade_keeps_grid_choice_and_requires_restart(self):
+        for grid in (False, True):
+            with self.subTest(grid=grid):
+                old = self.single_bird(grid)
+                with redirect_stdout(StringIO()) as status:
+                    self.call("check")
+                self.assertIn(f"PASS check: {len(old)} ", status.getvalue())
+                for process in (b'"vodka.exe"', b'"game_scarlett_master.exe"'):
+                    with patch.object(k.subprocess, "check_output", return_value=process), \
+                            self.assertRaisesRegex(ValueError, "Close the game"):
+                        self.call("update")
+                self.assertEqual(k.verified(self.runner, k.RECEIPT), old)
+                with redirect_stdout(StringIO()) as output:
+                    # The launcher may pass --grid on every request. Only
+                    # the receipt determines the grid choice for an update.
+                    self.call("update", not grid)
+                self.assertIn("Offline species upgrade", output.getvalue())
+                self.assertNotIn("Reload Eligible Plugins", output.getvalue())
+                self.assertNotIn("Rescan", output.getvalue())
+                target = set(k.ALL if grid else k.CORE)
+                self.assertEqual(set(k.verified(self.runner, k.RECEIPT)), target)
+                self.assertEqual((self.runner / k.GRID[0]).exists(), grid)
+                self.assertEqual(k.digest(self.runner / k.PHOTO), old[k.PHOTO])
+                for name in target & k.table_delta.BASES.keys():
+                    self.assertEqual((self.runner / name).read_bytes(), b"fixture" + name.encode())
+                self.call("remove")
+                self.assertEqual((self.runner / "scripts/other.luau").read_bytes(), b"keep")
+
+    def test_single_bird_upgrade_rejects_foreign_files_and_streams(self):
+        old = self.single_bird(True)
+        for name, message in (
+            ("scripts/KingfisherGrid/blackbird.jpg", "Already occupied"),
+            ("mods/textures/Kingfisher/nightjar_body.dgtex", "Already occupied"),
+            ("mods/stream/Other/CRB_NIGHTHERON_M_00.zkit", "Conflicting VFS stream"),
+            ("mods/stream/Other/" + Path(k.GRID[0]).name, "Conflicting VFS stream"),
+            ("mods/platform/data/ui/ui_content.rpf", "Conflicting UI archive"),
+        ):
+            with self.subTest(name=name):
+                path = self.runner / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"other mod")
+                with self.assertRaisesRegex(ValueError, message):
+                    self.call("update")
+                self.assertEqual(path.read_bytes(), b"other mod")
+                self.assertEqual(k.verified(self.runner, k.RECEIPT), old)
+                path.unlink()
+
+        # Even a shared table known to the installer must still match its receipt.
+        edited = self.runner / "mods/common/data/ai/discoverablecollections.meta"
+        edited.write_bytes(b"other mod")
+        with self.assertRaisesRegex(ValueError, "Missing or modified file"):
+            self.call("update")
+        self.assertEqual(edited.read_bytes(), b"other mod")
+
+    def test_single_bird_upgrade_rolls_back_additions_and_changes(self):
+        old = self.single_bird(True)
+        replace = os.replace
+
+        def interrupt(src, dest):
+            if dest == self.runner / k.RECEIPT:
+                raise OSError("failed to publish receipt")
+            return replace(src, dest)
+
+        with patch.object(k.os, "replace", interrupt), self.assertRaisesRegex(OSError, "receipt"):
+            self.call("update")
+        self.assertEqual(k.verified(self.runner, k.RECEIPT), old)
+        self.assertFalse(any((self.runner / name).exists() for name in set(k.ALL) - old.keys()))
+        self.assertEqual((self.runner / "scripts/other.luau").read_bytes(), b"keep")
+
     def test_collision_and_tampering(self):
         file = self.runner / k.PLUGIN
         file.write_bytes(b"another mod")
@@ -265,6 +348,321 @@ class Installer(unittest.TestCase):
                 self.call(action)
         self.assertEqual(file.read_bytes(), b"manual edit")
         self.assertTrue((self.runner / k.PERCH).is_file())
+
+    def test_hot_clip_generation_keeps_mounted_files(self):
+        self.call("install", True)
+        previous = k.verified(self.runner, k.RECEIPT)
+        for name in k.MOTIONS:
+            (self.runner / name).unlink()
+            del previous[name]
+        for name in k.PRIOR_MOTIONS[0]:
+            (self.runner / name).write_bytes(("mounted " + name).encode())
+            previous[name] = k.digest(self.runner / name)
+        (self.runner / k.RECEIPT).write_bytes(k.encode(previous))
+        (self.pkg / k.PLUGIN).write_bytes(b"new-clip-references")
+        self.seal()
+        with patch.object(k, "offline", side_effect=AssertionError("must not require exit")):
+            self.call("check")
+            self.call("hot")
+            self.call("hot")
+            self.call("check")
+        records = k.verified(self.runner, k.RECEIPT)
+        self.assertEqual(set(records), previous.keys() | k.MOTIONS)
+        self.assertEqual([n for n in previous if previous[n] != records[n]], [k.PLUGIN])
+        backup, = self.runner.glob("Kingfisher-backup-*")
+        self.assertEqual((backup / k.PLUGIN).read_bytes(), k.PLUGIN.encode())
+        self.assertTrue(all((self.runner / n).read_bytes() == n.encode() for n in k.MOTIONS))
+        self.assertFalse(k.bird_layout(set(records) - {next(iter(k.MOTIONS))}))
+
+    def test_hot_lods_are_a_complete_independent_generation(self):
+        self.call("install", True)
+        original = k.verified(self.runner, k.RECEIPT)
+        (self.pkg / k.PLUGIN).write_bytes(b"new menu")
+        for n in k.LOD_FILES:
+            (self.pkg / n).write_bytes(b"new " + n.encode())
+        self.seal()
+        first, alias = next(iter(k.LOD_FILES.items()))
+        foreign = self.runner / "mods/stream/Other" / Path(first).name
+        foreign.parent.mkdir(parents=True)
+        foreign.write_bytes(b"other mod")
+        with self.assertRaisesRegex(ValueError, "Conflicting VFS"):
+            self.call("hot-models")
+        self.assertFalse((self.runner / alias).exists())
+        self.assertEqual(foreign.read_bytes(), b"other mod")
+        foreign.unlink()
+        journal = self.runner / "vise.log"
+        journal.write_text("enable_plugin_watch=false\nKingfisher: old spawn TLS slot 22 (Vodka)\n")
+        with self.assertRaisesRegex(ValueError, "No targeted GBW reload"):
+            self.call("hot")
+        self.assertEqual(k.verified(self.runner, k.RECEIPT), original)
+        with patch.object(k, "offline", side_effect=AssertionError("must remain hot")):
+            self.call("hot-models")
+            self.call("hot-models")
+            self.call("check")
+            records = k.verified(self.runner, k.RECEIPT)
+            self.assertEqual(records.keys() - original.keys(), k.LOD_LAYER)
+            self.assertEqual(len(k.LOD_LAYER), 24)
+            self.assertEqual({n: records[n] for n in original}, original)
+            self.assertFalse(k.bird_layout(records.keys() - {alias}))
+            for n, mounted in k.LOD_FILES.items():
+                self.assertEqual((self.runner / mounted).read_bytes(), (self.pkg / n).read_bytes())
+            journal.write_text("Kingfisher: old spawn TLS slot 22 (Vodka) pid=123\n")
+            self.call("hot")
+            self.assertEqual((self.runner / k.PLUGIN).read_bytes(), b"new menu")
+            before = k.verified(self.runner, k.RECEIPT)
+            (self.pkg / first).write_bytes(b"illegal change")
+            self.seal()
+            with self.assertRaisesRegex(ValueError, "No safe live binding"):
+                self.call("hot")
+            self.assertEqual(k.verified(self.runner, k.RECEIPT), before)
+
+    @patch.object(k, "runner_pid", return_value=321)
+    def test_bootstrap_is_plugin_only_and_bound_to_one_inactive_texture_session(self, pid):
+        self.call("install")
+        before = k.verified(self.runner, k.RECEIPT)
+        (self.pkg / k.PLUGIN).write_bytes(b"first targeted version")
+        self.seal()
+        journal = self.runner / "vise.log"
+        registrations = "".join(f"[stream:registered_addon] C:/runner/{n} (registered)\n" for n in k.MOTIONS)
+        journal.write_text(registrations)
+        def stage(number):
+            k.manage("hot", self.runner, self.pkg, manual_bootstrap_pid=number)
+        with self.assertRaisesRegex(ValueError, "PID changed"):
+            stage(123)
+        with self.assertRaisesRegex(ValueError, "live texture provider"):
+            stage(321)
+        journal.write_text(registrations+"[vise-textures] standby (nothing hooked)\n")
+        stage(321)
+        after = k.verified(self.runner, k.RECEIPT)
+        self.assertEqual([n for n in after if after[n] != before[n]], [k.PLUGIN])
+        with self.assertRaisesRegex(ValueError, "GBW plugin only"):
+            stage(321)
+
+    def test_third_mesh_generation_keeps_both_old_layers(self):
+        self.call("install", True)
+        for name in k.LOD_FILES:
+            (self.pkg / name).write_bytes(b"full" + name.encode())
+        self.seal()
+        self.call("hot-models")
+        previous = k.verified(self.runner, k.RECEIPT)
+        for name in k.FACE_FILES:
+            (self.pkg / name).write_bytes(b"eye" + name.encode())
+        self.seal()
+        with patch.object(k, "offline", side_effect=AssertionError("hot only")):
+            self.call("hot")
+            self.call("hot")
+        now = k.verified(self.runner, k.RECEIPT)
+        self.assertEqual(now.keys()-previous.keys(), k.FACE_LAYER)
+        self.assertTrue(all(now[n] == previous[n] for n in previous))
+        self.assertFalse(k.bird_layout(now.keys()-{next(iter(k.FACE_LAYER))}))
+        lines = [f"[stream:replaced_late] c:/runner/{n} (typeid=4 rsc=1)".lower()
+                 for n in k.LOD_LAYER]
+        with self.assertRaisesRegex(ValueError, "Waiting for VISE VFS"):
+            k.live_meshes(lines, now)
+        for old, alias in k.FACE_FILES.items():
+            self.assertEqual((self.pkg / old).read_bytes(), (self.runner / alias).read_bytes())
+            lines.append(f"[stream:replaced_late] c:/runner/{alias} (typeid=4 rsc=1)".lower())
+        k.live_meshes(lines, now)
+
+    def test_late_motion_binding_checks_owner_and_type(self):
+        lines = [f"[stream:replaced_late] c:/runner/{n} (typeid=67 rsc=1)".lower() for n in k.MOTIONS]
+        self.assertEqual(k.bound_motions(lines), k.MOTIONS)
+        for bad in (lines[0].replace("typeid=67", "typeid=4"), lines[0].replace("kingfisher/", "other/"),
+                    lines[0].replace("replaced_late", "failed")):
+            self.assertEqual(len(k.bound_motions(lines + [bad])), len(lines)-1)
+
+    def test_hot_meshes_require_all_new_bindings(self):
+        expected = sorted(k.LOD_LAYER)
+        lines = [f"[stream:registered_addon] c:/runner/{n} (rawidx=1 typeid=4 stridx=9)"
+                 for n in k.LOD_FILES]
+        lines.extend(f"[stream:replaced_late] c:/runner/{n} (typeid=4 rsc=1)" for n in expected[:-1])
+        lines.append(f"[stream:skipped_loaded] c:/runner/{expected[-1]} (resident)")
+        records = dict.fromkeys(expected)
+        with self.assertRaisesRegex(ValueError, "Waiting for VISE VFS"):
+            k.live_meshes([s.lower() for s in lines], records)
+        lines.append(f"[stream:replaced_late] c:/runner/{expected[-1]} (typeid=4 rsc=1)")
+        k.live_meshes([s.lower() for s in lines], records)
+        lines.append(f"[stream:replaced_late] c:/runner/foreign/{Path(expected[-1]).name} (typeid=4 rsc=1)")
+        with self.assertRaisesRegex(ValueError, "Waiting for VISE VFS"):
+            k.live_meshes([s.lower() for s in lines], records)
+
+    def test_no_runner_never_reports_previous_session_as_current(self):
+        output = StringIO()
+        with patch.object(k.subprocess, "CREATE_NO_WINDOW", 0, create=True), \
+                patch.object(k.subprocess, "check_output", return_value=b""), redirect_stdout(output):
+            with self.assertRaisesRegex(ValueError, "No running VODKA process"):
+                k.live_status(self.runner, {}, "current")
+        self.assertEqual(output.getvalue(), "")
+
+    @patch.object(k, "runner_pid", return_value=123)
+    def test_hot_status_requires_same_session_registration_and_newest_plugin(self, pid):
+        from textures import TARGET_ALBEDOS
+        self.call("install")
+        old = k.verified(self.runner, k.RECEIPT)
+        journal = self.runner / "vise.log"
+        registrations = "".join(f"[INFO] [vise-vfs] [stream:registered_addon] C:/Runner/{n} (registered)\n"
+                                for n in k.MOTIONS)
+        previous = "Kingfisher: old spawn TLS slot 10 (Vodka)\n"
+        current = "Kingfisher: current spawn TLS slot 10 (Vodka) pid=123\nKingfisher: VISE debug menu ready\n"
+        current += "Kingfisher: plumage mask=FFF provider=serving\n"
+        registrations += "".join(f"[stream:registered_addon] C:/Runner/{n} (rawIdx=1 typeId=4 strIdx=9)\n"
+                                 for n in k.LOD_FILES)
+        rows = ["swapped the chunk table of " + k.STORE, "served the keys of " + k.STORE]
+        rows.extend(f"adding {key:016X} (texture)" for key in TARGET_ALBEDOS.values())
+        rows.extend(f"read {key:016X}: bytes 0-8192 of its data" for key in TARGET_ALBEDOS.values())
+        registrations += "".join(f"[vise-textures] {row}\n" for row in rows)
+        journal.write_text(registrations + "vise_core bootstrap started\n" + current)
+        with self.assertRaisesRegex(ValueError, "rescan"):
+            k.live_status(self.runner, old, "current")
+        journal.write_text(registrations + current + previous)
+        with self.assertRaisesRegex(ValueError, "Reload GBW Only"):
+            k.live_status(self.runner, old, "current")
+        journal.write_text(registrations + previous + current)
+        k.live_status(self.runner, old, "current")
+        shadow = self.runner / "plugins/.vise-hot/Kingfisher.17.123.asi"
+        shadow.parent.mkdir()
+        shadow.write_bytes(b"same version, old binary")
+        with self.assertRaisesRegex(ValueError, "shadow"):
+            k.live_status(self.runner, old, "current")
+        shadow.write_bytes((self.runner / k.PLUGIN).read_bytes())
+        k.live_status(self.runner, old, "current")
+        pid.return_value = 321
+        with self.assertRaisesRegex(ValueError, "PID"):
+            k.live_status(self.runner, old, "current")
+        pid.return_value = 123
+        with journal.open("a") as f:
+            f.write("[vise-textures] unloaded cleanly\n[vise-textures] standby (0 .dgtex)\n")
+        with self.assertRaisesRegex(ValueError, "Texture provider inactive"):
+            k.live_status(self.runner, old, "current")
+
+    def test_plumage_reports_only_live_receipts(self):
+        logs = ["[vise-textures] read fff6669fb5c3a36e: bytes 0-8192 of its data"]
+        good = "kingfisher: plumage mask=fff provider=serving"
+        k.live_plumage(logs + [good])
+        with self.assertRaisesRegex(ValueError, "nightjar_feather"):
+            k.live_plumage(logs + [good, good.replace("fff", "7ff")])
+        with self.assertRaisesRegex(ValueError, "cached"):
+            k.live_plumage(logs + [good.replace("serving", "offline")])
+        with self.assertRaisesRegex(ValueError, "No current"):
+            k.live_plumage([good])
+        for boundary in ("kingfisher: v2 spawn tls slot 1", "kingfisherplumage: ready",
+                         "kingfisher: plumage provider offline", "[vise-textures] unloaded cleanly",
+                         "[vise-textures] standby: no .dgtex", "[vise-textures] vise-textures 0.1.0 loaded (vise)"):
+            with self.assertRaisesRegex(ValueError, "Waiting"):
+                k.live_plumage(logs + [good, boundary] + logs)
+
+    def test_add_only_plumage_and_asi_to_previous_hot_install(self):
+        self.call("install", grid=True)
+        before = k.verified(self.runner, k.RECEIPT)
+        del before[k.PLUMAGE]
+        (self.runner / k.RECEIPT).write_bytes(k.encode(before))
+        (self.pkg / k.PLUGIN).write_bytes(b"new generation")
+        self.seal()
+        with self.assertRaisesRegex(ValueError, "occupied"):
+            self.call("hot")
+        self.assertEqual(k.verified(self.runner, k.RECEIPT), before)
+        (self.runner / k.PLUMAGE).unlink()
+        with patch.object(k, "offline", side_effect=AssertionError):
+            self.call("hot")
+        after = k.verified(self.runner, k.RECEIPT)
+        self.assertEqual({n for n in after if after[n] != before.get(n)}, {k.PLUMAGE, k.PLUGIN})
+
+    def test_hot_rejects_in_place_resources_before_publishing_any_files(self):
+        self.call("install", True)
+        before = k.verified(self.runner, k.RECEIPT)
+        (self.pkg / k.PLUGIN).write_bytes(b"requires-other-resources")
+        for ext in (".zcd", ".zdd", ".zft", ".dgtex", ".zmt"):
+            n = next(n for n in k.ALL if n.endswith(ext))
+            (self.pkg / n).write_bytes(b"unversioned mutation")
+            self.seal()
+            with self.assertRaisesRegex(ValueError, "No safe live binding"):
+                self.call("hot")
+            (self.pkg / n).write_bytes(n.encode())
+            self.assertEqual(k.verified(self.runner, k.RECEIPT), before)
+
+    def test_offline_bird_revision(self):
+        self.call("install", grid=True)
+        before = (self.runner / k.RECEIPT).read_bytes()
+        revised = [n for n in k.BIRD_ASSETS if "nightjar" in n]
+        self.assertFalse(k.BIRD_ASSETS & k.MOTIONS)
+        self.assertTrue({".zdd", ".zft", ".dgtex", ".jpg"}.issubset(
+            {Path(name).suffix for name in revised}))
+        self.assertFalse(set(k.PREY) & k.BIRD_ASSETS or set(k.table_delta.BASES) & k.BIRD_ASSETS)
+        for name in revised:
+            (self.pkg / name).write_bytes(b"new-" + name.encode())
+        self.seal()
+        with patch.object(k.subprocess, "check_output", return_value=b'"vodka.exe"'):
+            with self.assertRaisesRegex(ValueError, "Close the game"):
+                self.call("update")
+        self.assertEqual((self.runner / k.RECEIPT).read_bytes(), before)
+        self.call("update")
+        self.call("check")
+        backup, = self.runner.glob("Kingfisher-backup-*")
+        for name in revised:
+            self.assertEqual((self.runner / name).read_bytes(), b"new-" + name.encode())
+            self.assertEqual((backup / name).read_bytes(), name.encode())
+        self.assertEqual((backup / k.RECEIPT).read_bytes(), before)
+
+    def test_profile_upgrade_requires_all_three_catalogues_and_new_rig(self):
+        self.call("install", grid=True)
+        tables = list(k.PROFILE_MIGRATION)
+        before = k.verified(self.runner, k.RECEIPT)
+        pairs = {}
+        for name in tables:
+            (self.pkg / name).write_bytes(b"revised")
+            pairs[name] = before[name], k.sha256(b"fixturerevised").hexdigest()
+        self.seal()
+        with patch.dict(k.PROFILE_MIGRATION, pairs):
+            with self.assertRaisesRegex(ValueError, "Resource change"):
+                self.call("update")
+            rig, = [n for n in k.BIRD_ASSETS if n.endswith("/crb_blackbird_rig_00.zft")]
+            (self.pkg / rig).write_bytes(b"robin rig")
+            (self.pkg / tables[0]).write_bytes(b"unknown")
+            self.seal()
+            with self.assertRaisesRegex(ValueError, "Resource change"):
+                self.call("update")
+            (self.pkg / tables[0]).write_bytes(b"revised")
+            self.seal()
+            with patch.object(k.subprocess, "check_output", return_value=b'"vodka.exe"'):
+                with self.assertRaisesRegex(ValueError, "Close the game"):
+                    self.call("update")
+            self.assertEqual(k.verified(self.runner, k.RECEIPT), before)
+            self.call("update")
+        self.call("check")
+        for name in tables:
+            self.assertEqual((self.runner / name).read_bytes(), b"fixturerevised")
+
+    def test_recolored_birds_require_known_catalogue_and_all_textures_offline(self):
+        self.call("install", grid=True)
+        before = k.verified(self.runner, k.RECEIPT)
+        table = k.COLOR_TABLE
+        pair = before[table], k.sha256(b"fixturenew palette").hexdigest()
+        self.assertEqual(len(k.BIRD_TEXTURES), 9)
+        with patch.object(k, "COLOR_REVISION", pair):
+            (self.pkg / table).write_bytes(b"new palette")
+            maps = sorted(k.BIRD_TEXTURES)
+            for name in maps[:-1]:
+                (self.pkg / name).write_bytes(b"new " + name.encode())
+            self.seal()
+            with self.assertRaisesRegex(ValueError, "Resource change"):
+                self.call("update")
+            (self.pkg / maps[-1]).write_bytes(b"last texture")
+            (self.pkg / table).write_bytes(b"unknown palette")
+            self.seal()
+            with self.assertRaisesRegex(ValueError, "Resource change"):
+                self.call("update")
+            (self.pkg / table).write_bytes(b"new palette")
+            self.seal()
+            with patch.object(k.subprocess, "check_output", return_value=b'"vodka.exe"'):
+                with self.assertRaisesRegex(ValueError, "Close the game"):
+                    self.call("update")
+            self.assertEqual(k.verified(self.runner, k.RECEIPT), before)
+            self.call("update")
+        self.call("check")
+        backup, = self.runner.glob("Kingfisher-backup-*")
+        self.assertEqual(k.digest(backup / table), pair[0])
+        self.assertEqual(k.digest(self.runner / table), pair[1])
+        self.assertEqual(k.digest(self.runner / k.PHOTO), before[k.PHOTO])
 
     def test_live_update(self):
         self.call("install")

@@ -2,11 +2,19 @@
 
 [中文安装说明](../README.zh-CN.md) · [构建与依赖](Development.md) · [翠鸟行为与菜单](Gameplay.md)
 
+## 0.8.0-alpha.8 入口
+
+当前生成四鸟合并包。物种顺序和资源键见 `kingfisher/flock.py`，不要重排已有项。三种新鸟分别在 `species/` 实现外形、材质和动作，保留原生关节命名和旋转约定，各自生成独立的绑定骨架。构建器 `species/build_birds.py` 校验落脚、转动连续性和模型回读。四鸟共 36 个绘制文件、4 个骨架、12 个新增纹理键。昼夜地点索引见 `runtime/WildSites.h`，生成与习性见 `runtime/ResidentSpawn.h` 和 `runtime/Flock.h`。地图与菜单分别在 `runtime/SpawnMap.h` 和 `runtime/DebugMenu.h`。图鉴占第 61–64 项。
+
+[照片及视频参考](MotionReferences.zh-CN.md) · [四鸟验收路线](FieldTest.zh-CN.md)
+
+## 历史算例
+
 本文以 Grand Bird Watch 0.7.0-beta.2 的普通翠鸟实现为例，适用于 GTA VI 单机 1.0.2.1、VISE 0.9.5 和 vicerpf 0.7.0。构建命令在源码仓库根目录执行。未写全的源码路径从 `kingfisher/` 开始。
 
 **完成标准**　麻雀、翠鸟和新鸟能同场出现。新鸟有独立模型、野外生成规则和图鉴记录，能单独调试。卸载后原版内容保持完整。本文以第二种小型鸟为例，沿用家麻雀骨架。换用其他骨架时，需要重新核对部件、关节、动画和落脚点。
 
-> **当前支持范围**　现有构建器只生成翠鸟。下文的双鸟计数、物种清单和共享表合并是扩展时要实现的改动。示例代号 `pitta` 用于演示命名和计算，仓库未实现这个物种。没有可直接调用的新增鸟种命令。
+> **算例边界**　以下计数均采用 0.7 单鸟基线。下文的双鸟计数、物种清单和共享表合并是扩展时要实现的改动。示例代号 `pitta` 用于演示命名和计算，仓库未实现这个物种。没有可直接调用的新增鸟种命令。
 
 **按任务查阅**　[标识](#ids) · [模型与贴图](#mesh) · [合并计数](#tables) · [野外生成](#spawn) · [动画与鸣声](#behavior) · [图鉴](#guide) · [验收与排错](#qa)
 
@@ -146,7 +154,7 @@ for part in ("body_c0_000_ab", "body_c0_001_ab", "feather_c0_000_ab"):
 ## 6. 接入行为、动画、鸣声和菜单
 
 1. **独立控制。** 给每只受控鸟保存物种、实体句柄、生成来源、栖点、当前动作和时间。先验证栖息 → 起飞 → 飞行 → 降落 → 栖息，再按生态增加觅食。翠鸟的 `Watch.h`、`TestFishing.h`、`Feeding.h`、`FlightSheen.h` 和虎鲨道具只适用于对应行为。新鸟没有捕鱼需求时跳过整条链。鱼使用独立的 `gbw_kingfisher_prey.zdr` 和 `.ztyp`，不要占用原版道具槽位。
-2. **逐段看骨架。** [catalog.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/runtime/catalog.py) 在构建时读取本机麻雀动画，当前有 81 个鸟用片段和 3 个翠鸟片段。更换模板时重新索引并过滤人类骨架。用 `Animation Preview → Animation → Variant → Play Once` 以原速看单段。预览鸟关闭 AI，离地 2 米，播一次定格。检查翼根、手腕、脚、头颈和喙。先点 `Remove Preview` 再热加载。
+2. **逐段看骨架。** [catalog.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/runtime/catalog.py) 在构建时读取本机麻雀动画，当前有 81 个鸟用片段和 3 个翠鸟片段。更换模板时重新索引并过滤人类骨架。用 `更多通用动作 → 选择动作 → 动作编号 → 播放所选动作一次` 以原速看单段。预览鸟关闭 AI，离地 2 米，播一次定格。检查翼根、手腕、脚、头颈和喙。先点 `清除所有测试鸟` 再热加载。
 3. **校准实际行为。** [Clips.h](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/runtime/Clips.h) 分开处理动画和路线时钟。翠鸟振翅 4 倍速，起飞和降落使用截取片段，喂食另有计时。新鸟据参考视频设定翼频、过渡和停顿。分别测试着陆、受惊、任务中断、濒死及引擎接管物理。叼物的鸟还要重新测量咬合点和脚底支点。
 4. **使用可分发的野外录音。** 在 `runtime/call.py`、`Call.h` 和 `Kingfisher.cpp` 的 `Whistle` 分别处理音频、混音和触发条件。记录物种、录音者、来源、授权、截取区间和处理方式。区分 Call 和 Sing，检查飞行、栖息、受惊、捕食时的触发与静音。更新 `.gitignore` 白名单、署名、打包和测试。
 5. **调试入口用英文。** 建议增加 `Species` 选择器。让生成、定位、预览、倍率和计数都显示或绑定所选物种。检查地图事件 `kingfisher:perches` 的发送与接收端，防止地图和图标串种。菜单回调只传请求，由游戏脚本线程处理实体。
@@ -173,16 +181,15 @@ if ($LASTEXITCODE) { throw 'Source checks failed' }
 python -B "$out/manage.py" doctor --runner $runner --game $game --grid
 ```
 
-`doctor` 面向空白测试启动器。若已有同路径安装，换独立测试配置或先用旧包检查并卸载。**全程只读游戏原文件**。首次安装、卸载和更改模型注册或共享表时关闭游戏与启动器。不要朝已有安装直接复制文件。
+`doctor` 面向空白测试启动器。全程只读游戏原文件。兼容性检查未通过时保留已有安装，不直接覆盖。
 
 | 改动 | 如何应用 | 如何确认 |
 | --- | --- | --- |
-| 首次安装或模型、共享表、贴图、网格组合变化 | 外置启动器执行 `python -B "$out/manage.py" install --runner $runner --game $game --grid` | `python -B "$out/manage.py" check --runner $runner`，启动后核对加载日志 |
-| 兼容的 ASI 或 Luau 改动 | 用新包执行 `python -B "$out/manage.py" update --runner $runner`。ASI 选 **F4 → Extensions & Custom Menus → Reload Eligible Plugins**，Luau 用脚本监视器 | 查本次 `vise.log` 中的版本、菜单与行为，确认没有重复回调 |
-| 新增贴图实际读取 | 让目标鸟在画面中出现，再执行 `python -B "$out/manage.py" check-log --runner $runner` | 每个物种分别检查追加、羽毛和身体读取。现版只检查翠鸟，雌雄仍需目视 |
-| 回退 | 关闭游戏与启动器，用已安装版本的 `manage.py remove --runner $runner` 卸载，再安装保存的上个版本包 | 校验收据，保留其他模组与原版文件。旧版卸载器需要旧版清单 |
+| 模组插件、脚本、版本化动画 | 确认当前版本有定向重载入口。新包执行 `hot` 后先用 VISE VFS 的 **Rescan mods/ & mods/stream/**，再用 **Grand Bird Watch → Reload GBW Only**。脚本由监视器处理 | `check-hot` 核对当前进程、字典、模型、贴图提供者和插件版本。全量重载会影响其他插件和贴图 |
+| 中远景模型 | 用 `hot-models` 独立发布全部 24 个文件，保留原有文件，再用 VFS 重扫 | `check-models` 要求 24 个文件均有注册或切换记录。已驻留且被跳过的文件需等自然卸载再重扫 |
+| 模型、共享表、贴图和图鉴 | 先设计独立资源和实时切换接口，确认旧版能继续使用。没有安全接口时保留现有内容 | `check-log` 可检查贴图读取。实际效果还需在画面中验证 |
 
-优先将行为调整做成可热加载的运行时改动。VFS 的 **Rescan mods/ & mods/stream/** 只用于兼容的松散资源。原有标题卡升级的特例不能用于第二种鸟。VISE 在启动时扫描 `.dgtex`，重扫不代表已缓存的共享表或贴图已更新。
+所有更新都应支持游戏运行中切换。新增动画版本用独立的名字和字典哈希，清单同时记录仍在使用的旧版。VISE 启动时建立贴图池，VFS 重扫无法证明已经缓存的表或贴图发生变化。
 
 ### 每种新鸟的合入检查单
 

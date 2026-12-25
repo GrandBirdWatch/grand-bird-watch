@@ -2,10 +2,12 @@
 
 // The model registry and the population-key registry are separate in 1.0.2.1.
 // POPULATION uses the latter for both model selection and bird eligibility.
-// Supply one missing definition, without editing the shared hash table.
+// Supply missing bird definitions, without editing the shared hash table.
 struct BirdDefinition {
     static constexpr U king=0xab3ffdff,sparrow=0xa65f5ac3;
     static constexpr uint64_t houseModel=0x984a14c449f3cdb2ull;
+    static constexpr U robin=0x1981f959;
+    static constexpr uint64_t robinModel=0x4aa229aca02a13cbull;
     struct Record {
         U key,pad;
         uint64_t name;
@@ -16,16 +18,25 @@ struct BirdDefinition {
     static_assert(sizeof(Record)==0x130 && offsetof(Record,identity)==0x120);
     // The native returns a pointer eight bytes into the table entry.
     using Lookup=const uint64_t* (*)(U);
-    struct Snapshot {Record row;const uint64_t* source;};
+    struct Snapshot {Record rows[speciesCount];const uint64_t *source,*thrush;};
     static inline Lookup original{};
     static inline std::atomic<Snapshot*> active{};
     static inline int token{};
     static const uint64_t* lookup(U key) {
         const auto* found=original(key);
-        if(found || key!=king) return found;
+        if(found) return found;
+        U index=0;
+        while(index<speciesCount && key!=species[index].key) ++index;
+        if(index==speciesCount) return nullptr;
         auto* snapshot=active.load(std::memory_order_acquire);
         if(!snapshot || original(sparrow)!=snapshot->source) return nullptr;
-        return &snapshot->row.name;
+        if(index==2 && (!snapshot->thrush || original(robin)!=snapshot->thrush)) return nullptr;
+        return &snapshot->rows[index].name;
+    }
+    static bool blackbirdReady() {
+        const auto* row=original?lookup(species[2].key):nullptr;
+        uint64_t hash{};
+        return row && memRead(row,&hash,sizeof hash) && hash==species[2].hash;
     }
     static void connect() {
         static constexpr unsigned char prefix[]{
@@ -40,18 +51,31 @@ struct BirdDefinition {
         if(!token || !original || !DebugScale::field()) return false;
         const auto* source=original(sparrow);
         if(!source) return false;
+        const auto* thrush=original(robin);
         auto* previous=active.load();
-        if(previous && previous->source==source) return true;
-        Record donor{};
+        // If a donor disappears, lookup immediately hides its row. Reuse
+        // the snapshot while waiting instead of allocating one every poll.
+        if(previous && previous->source==source && (!thrush || previous->thrush==thrush)) return true;
+        Record donor{},robinRow{};
+        if(thrush && (!memRead(reinterpret_cast<const void*>(uintptr_t(thrush)-8),&robinRow,sizeof robinRow) ||
+           robinRow.key!=robin || robinRow.identity!=robin || robinRow.name!=robinModel)) return false;
         if(!memRead(reinterpret_cast<const void*>(uintptr_t(source)-8),&donor,sizeof donor) ||
            donor.key!=sparrow || donor.identity!=sparrow || donor.name!=houseModel) return false;
         auto* copy=static_cast<Snapshot*>(HeapAlloc(GetProcessHeap(),0,sizeof(Snapshot)));
         if(!copy) return false;
         copy->source=source;
-        copy->row=donor;
-        copy->row.key=copy->row.identity=king;
-        copy->row.name=model;
+        copy->thrush=thrush;
+        for(U i=0;i<speciesCount;++i) {
+            auto& row=copy->rows[i];
+            // The blackbird uses the robin's native rig and matching behavior.
+            // Keep it unavailable until the corresponding donor exists.
+            if(i==2 && !thrush) {row={};continue;}
+            row=i==2?robinRow:donor;
+            row.key=row.identity=species[i].key;
+            row.name=species[i].hash;
+        }
         active.store(copy,std::memory_order_release);
+        status(thrush?"Blackbird definition ready / native robin":"Waiting for robin definition");
         return true;
     }
     static void disconnect() {
@@ -163,7 +187,7 @@ struct HeronPools {
         if(!BirdDefinition::original) {report("Kingfisher key unresolved");return false;}
         auto* existing=BirdDefinition::original(king);
         if(existing && *existing!=model) {report("Kingfisher key conflict");return false;}
-        if(!existing && !BirdDefinition::prepare()) {report("Kingfisher key unresolved");return false;}
+        if(!BirdDefinition::prepare() && !existing) {report("Kingfisher key unresolved");return false;}
         row.key=king;
         if(row.modelName==BirdDefinition::houseModel) row.modelName=model;
         return true;
@@ -256,8 +280,13 @@ struct HeronPools {
             restore();manager=root;directory=slots;failures=0;
         }
         if(verified) {
+            // Population pool readback covers kingfishers only. A robin can
+            // arrive later or be replaced without changing the pool slots.
+            BirdDefinition::prepare();
             if(intact()) {
-                std::snprintf(info,sizeof info,"%u / %zu verified",verified,std::size(targets));
+                if(BirdDefinition::token && !BirdDefinition::blackbirdReady())
+                    report("Waiting for robin definition");
+                else std::snprintf(info,sizeof info,"%u / %zu verified",verified,std::size(targets));
                 return;
             }
             restore();

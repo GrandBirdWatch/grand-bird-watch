@@ -11,8 +11,9 @@ import sys
 import tempfile
 
 import table_delta
-from textures import STORE
-from deploy import FILES, POOL, checked, digest, outside_game, require, verify_loader
+from flock import EXTRA, PREVIOUS_MOTION_REVISIONS, motion_files
+from textures import STORE, TARGET_ALBEDOS
+from deploy import FILES, POOL, checked, digest, outside_game, require, verify_loader, texture_session, verify_pool
 
 ROOT = Path(__file__).resolve().parent
 RECEIPT = "Kingfisher-local.json"
@@ -20,18 +21,63 @@ MANIFEST = "Kingfisher-package.json"
 OFFLINE_MANIFEST = "Kingfisher-offline-package.json"
 PLUGIN = "plugins/Kingfisher.asi"
 PERCH = "scripts/KingfisherPerches.luau"
+PLUMAGE = "scripts/KingfisherPlumage.luau"
 PHOTO = "scripts/KingfisherGrid/kingfisher.jpg"
 GRID = ("mods/stream/KingfisherGrid/progressdataset_core_kf_w94sfza.zmt", "scripts/KingfisherGrid.luau")
-STREAM = ("addon/wildlife@kingfisher_v2_water.zcd", "addon/wildlife@kingfisher_v2_return.zcd",
-          "addon/wildlife@kingfisher_v2_tiger_feed.zcd", "addon/gbw_kingfisher_prey.zdr",
-          "addon/gbw_kingfisher_prey.ztyp")
+STREAM = motion_files() + ("addon/gbw_kingfisher_prey.zdr", "addon/gbw_kingfisher_prey.ztyp",
+                           "addon/gbw_blackbird_worm.zdr", "addon/gbw_blackbird_worm.ztyp")
+MOTIONS = frozenset("mods/stream/Kingfisher/" + n for n in motion_files())
+PRIOR_MOTIONS = tuple(frozenset("mods/stream/Kingfisher/" + n for n in motion_files(rev))
+                      for rev in PREVIOUS_MOTION_REVISIONS)
+RETAINED = frozenset().union(*PRIOR_MOTIONS)
 BASE = tuple("mods/" + name for name in FILES) + tuple("mods/stream/Kingfisher/" + name for name in STREAM)
-CORE = BASE + (PHOTO, PLUGIN, PERCH)
+CORE = BASE + (PHOTO, PLUGIN, PERCH, PLUMAGE) + tuple(f"scripts/KingfisherGrid/{b.code}.jpg" for b in EXTRA)
 ALL = CORE + GRID
-HOT = (PLUGIN, PERCH, GRID[-1])
+HOT = (PLUGIN, PERCH, PLUMAGE, GRID[-1])
+# The kit refers to the drawable stem, so keep the same stem in a separate
+# directory. VISE StreamIndex keeps the first lexical path for a stem/ext.
+# The previous raw handle must keep its old, immutable file even after a scan.
+LOD_PREFIX = "mods/stream/Kingfisher/06-lod/addon/"
+LOD_FILES = {n: LOD_PREFIX + Path(n).name for n in BASE
+             if n.endswith(".zdd") and not n.endswith("+hi.zdd")}
+LOD_LAYER = frozenset(LOD_FILES.values())
+assert len(LOD_LAYER) == 24
+FACE_FILES = {n: "mods/stream/Kingfisher/05-face08/addon/" + Path(n).name
+              for n in LOD_FILES if any(b.stem + "_teeth_00" in n for b in EXTRA)}
+FACE_LAYER = frozenset(FACE_FILES.values())
+assert len(FACE_LAYER) == 6
+MODEL_LAYERS = LOD_LAYER | FACE_LAYER
+# The robin rig changes the ped definition and drawable catalogue. New
+# albedo averages change the colour catalogue. Migrate this exact tuple of
+# audited alpha.1 -> alpha.2 tables only as part of a full offline bird update.
+PROFILE_MIGRATION = {
+    "mods/platform/packs/base/data/metapeds.zmt": (
+        "0d90450f55ae6a05c9e64483fe773406465e0f75ea1a340462524a92e0cd8407",
+        "6ccabe9bb2536b0f592af29c280ca761cbbe0c7d0c5c660b36b047e879bcb257"),
+    "mods/platform/packs/base/models/metapeds_c.zmt": (
+        "f3818a54a88b36f7c87ad8714b4a61f05872e3222691d315b0755afe86a1ab86",
+        "a38f2540bdebff440cdcb6b0b35916ed8b15c788d1ab2cad57eee4fb5713626c"),
+    "mods/platform/packs/base/models/metaped_textures_c.zmt": (
+        "cc311eb04b8b9306c72188697dfe79646d2463d0db30c46fe9629cb257d3f66f",
+        "321cc99d9e0c2aae8b9c45428748f7551ea3dac9237209594c98ab22f9f26154"),
+}
+BIRD_ASSETS = {name for name in CORE if any(b.code in Path(name).name for b in EXTRA)
+               and Path(name).suffix in {".zdd", ".zft", ".zkit", ".dgtex", ".zcd", ".jpg"}}
+# Published clip paths are immutable. A new generation lives beside the old.
+BIRD_ASSETS.difference_update(MOTIONS)
+# alpha.2 -> alpha.3 changes only the nine new bird RGB averages and
+# the catalogue checksum. Install that exact transition with all nine maps.
+COLOR_TABLE = "mods/platform/packs/base/models/metaped_textures_c.zmt"
+COLOR_REVISION = (PROFILE_MIGRATION[COLOR_TABLE][1],
+                  "048f8b375c409a8a8ec2437f9deb1b052ec534c9b9c437d6870fc652edc58a63")
+BIRD_TEXTURES = {name for name in BIRD_ASSETS if name.endswith(".dgtex")}
 PREY = {name for name in BASE if "/gbw_kingfisher_prey." in name}
 RETIRED = {"mods/" + POOL, "mods/stream/Kingfisher/ec_sea_monster_rc_blockout.zdr"}
-LEGACY = [(set(paths) - PREY) | RETIRED for paths in (CORE, ALL)]
+# The previous 0.7 package had the same shared paths, with one species.
+SINGLE = [{name for name in paths if name != PLUMAGE and not any(b.code in name for b in EXTRA)} for paths in (CORE, ALL)]
+# Earlier installs used the original prey slot and population table. They
+# never shipped the new species, so derive their receipts from SINGLE.
+LEGACY = [(paths - PREY) | RETIRED for paths in SINGLE]
 MIN_VISE = (0, 9, 5)
 # Only this same-size card change is safe to publish over a mounted stream.
 TITLE_ONLY_GRID = "e5e3ee448d0064725417286297bc1b9df6bec555bc5198e97ab41b488330d11a"
@@ -52,12 +98,25 @@ def packed_path(name):
     return name
 
 
+def bird_layout(names):
+    """Accept only whole, known animation generations, including a mounted old set."""
+    names = set(names)
+    if any(names & batch and not batch <= names for batch in (LOD_LAYER, FACE_LAYER)):
+        return False
+    # The separate resident-texture script was added after alpha.8.
+    rest = (names - MOTIONS - RETAINED - MODEL_LAYERS) | {PLUMAGE}
+    batches = [batch for batch in (MOTIONS, *PRIOR_MOTIONS) if names & batch]
+    return bool(batches) and all(batch <= names for batch in batches) and (
+        rest == set(CORE) - MOTIONS or rest == set(ALL) - MOTIONS)
+
+
 def verified(root, manifest):
     records = json.loads(checked(root, manifest).read_text(encoding="utf-8"))
     allowed = [set(CORE), set(ALL)]
     if manifest == RECEIPT:
-        allowed.extend(LEGACY)
-    require(isinstance(records, dict) and set(records) in allowed, "Invalid file list")
+        allowed.extend(LEGACY + SINGLE)
+    require(isinstance(records, dict) and (set(records) in allowed or
+            (manifest == RECEIPT and bird_layout(records))), "Invalid file list")
     for name, expected in records.items():
         file = checked(root, packed_path(name) if manifest == MANIFEST else name)
         require(file.is_file() and digest(file) == expected, f"Missing or modified file: {file}")
@@ -78,15 +137,16 @@ def package(folder):
     hashes(folder, ALL)
     for name in ("LICENSE", "THIRD_PARTY.md", "VERSION", "README.md", "README.zh-CN.md"):
         shutil.copyfile(ROOT.parent / name, checked(folder, name))
-    docs = ("docs/art/grand-bird-watch-poster-v3.png", "docs/Gameplay.md", "docs/Development.md", "docs/Adding-a-bird.zh-CN.md",
-            "kingfisher/runtime/XC476785.md", "kingfisher/runtime/XC758306.md")
+    docs = ("docs/art/grand-bird-watch-poster-v3.png", "docs/Gameplay.md", "docs/FieldTest.zh-CN.md", "docs/MotionReferences.zh-CN.md", "docs/Development.md", "docs/Adding-a-bird.zh-CN.md",
+            "kingfisher/runtime/XC476785.md", "kingfisher/runtime/XC758306.md", "kingfisher/runtime/XC815589.md",
+            "kingfisher/runtime/XC1180530.md", "kingfisher/runtime/XC1136970.md")
     release_notes = sorted(p.relative_to(ROOT.parent).as_posix()
                            for p in (ROOT.parent / "docs/releases").glob("*.md"))
     for name in (*docs, *release_notes):
         dest = checked(folder, name)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT.parent / name, dest)
-    for name in ("manage.py", "deploy.py", "textures.py", "table_delta.py"):
+    for name in ("manage.py", "deploy.py", "textures.py", "table_delta.py", "flock.py"):
         shutil.copyfile(ROOT / name, checked(folder, name))
     # Validate every delta before removing build intermediates.
     patches = {}
@@ -215,12 +275,16 @@ def runner_ready(root, live=False):
     verify_loader(checked(root, "mods"), live)
 
 
-def preflight(root, paths):
-    for name in (*paths, RECEIPT, "Kingfisher-v1.files.json", "Kingfisher-Hunt.files.json"):
+def preflight(root, paths, owned=()):
+    # Only a previously verified receipt grants ownership. Recheck all
+    # target stems, including the existing progress grid and kingfisher.
+    receipts = () if owned else (RECEIPT,)
+    for name in (*sorted(set(paths) - set(owned)), *receipts, "Kingfisher-v1.files.json", "Kingfisher-Hunt.files.json"):
         require(not os.path.lexists(checked(root, name)), f"Already occupied: {name}")
     stems = {Path(p).stem.casefold() for p in paths if p.startswith("mods/stream/")}
+    existing = {root / name for name in owned}
     for path in checked(root, "mods/stream").rglob("*"):
-        if path.is_file():
+        if path not in existing and path.is_file():
             require(path.stem.casefold() not in stems, f"Conflicting VFS stream: {path}")
     if GRID[0] in paths:
         require(not checked(root, "mods/platform/data/ui/ui_content.rpf").exists(), "Conflicting UI archive")
@@ -243,17 +307,38 @@ def replace_staged(src, dest, name):
 def publish(root, package_dir, records, old=None, merged=None):
     # Stage complete files on the same volume. Watchers must never see a partial ASI.
     changed = [n for n in records if not old or old.get(n) != records[n]]
+    # Stage assets before making code that requests them eligible for reload.
+    changed.sort(key=lambda name: name == PLUGIN)
     retired = set(old or ()) - records.keys()
-    if retired:
-        require(retired == RETIRED and records.keys() - old.keys() == PREY, "Unsupported migration")
-        offline()
-        for path in checked(root, "mods/stream").rglob("*"):
-            require(not path.is_file() or path.stem.casefold() != "gbw_kingfisher_prey",
-                    f"Conflicting prey asset: {path}")
     if old:
-        card_update = (old.get(GRID[0]) == TITLE_ONLY_GRID and records.get(GRID[0]) == DESCRIPTION_GRID)
-        require(all(n in HOT or (retired and n in PREY) or (n == GRID[0] and card_update) for n in changed),
-                "Resource change detected. Use a clean install.")
+        if set(old) in SINGLE + LEGACY:
+            expected = ALL if GRID[0] in old else CORE
+            require(set(records) == set(expected) and retired == (RETIRED if set(old) in LEGACY else set()),
+                    "Unsupported migration")
+            offline()
+            preflight(root, records, owned=old)
+        else:
+            card_update = (old.get(GRID[0]) == TITLE_ONLY_GRID and records.get(GRID[0]) == DESCRIPTION_GRID)
+            profiles = (any(n.endswith("/crb_blackbird_rig_00.zft") for n in changed)
+                        and all((old.get(n), records.get(n)) == pair for n, pair in PROFILE_MIGRATION.items()))
+            colors = ((old.get(COLOR_TABLE), records.get(COLOR_TABLE)) == COLOR_REVISION
+                      and BIRD_TEXTURES.issubset(changed))
+            additions = records.keys() - old.keys()
+            require(not retired and additions <= MOTIONS | MODEL_LAYERS | {PLUMAGE} and
+                    all(not (additions & batch) or batch <= additions
+                        for batch in (MOTIONS, LOD_LAYER, FACE_LAYER))
+                    and all(n in HOT or n in BIRD_ASSETS or n in additions
+                    or (profiles and n in PROFILE_MIGRATION)
+                    or (colors and n == COLOR_TABLE)
+                    or (n == GRID[0] and card_update) for n in changed),
+                    "Resource change detected. Use a clean install.")
+            if additions:
+                if additions & MOTIONS:
+                    require(PLUGIN in changed, "New animation generation requires its matching plugin")
+                preflight(root, records, owned=old)
+            if BIRD_ASSETS.intersection(changed):
+                offline()
+                preflight(root, records, owned=old)
         if not changed:
             print("Already up to date")
             return
@@ -355,7 +440,190 @@ def unlink_pool(root):
     record.unlink()
 
 
-def manage(mode, runner, package_dir=ROOT, grid=False, game=None):
+def active_lods(records):
+    paths = dict(LOD_FILES) if LOD_LAYER <= records.keys() else {n: n for n in LOD_FILES}
+    if FACE_LAYER <= records.keys():
+        paths.update(FACE_FILES)
+    return paths
+
+
+def plan_lods(package_dir, records, old, merged):
+    if not LOD_FILES.keys() <= old.keys():
+        return
+    paths = active_lods(old)
+    changed = {n for n, alias in paths.items() if records[n] != old[alias]}
+    records.update((n, old[n]) for n in old.keys() & MODEL_LAYERS)
+    if changed:
+        generation = next((layer for layer in (LOD_FILES, FACE_FILES)
+                           if changed == layer.keys() and not old.keys() & set(layer.values())), None)
+        require(generation and not old.keys() & FACE_LAYER,
+                "No safe live binding for a partial or in-place LOD change")
+        for name, alias in generation.items():
+            records[alias] = records[name]
+            merged[alias] = checked(package_dir, name).read_bytes()
+    for name in LOD_FILES:
+        records[name] = old[name]
+
+
+def runner_pid(root):
+    """Accept only a live VODKA process for this runner and log session."""
+    script = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+              "$runners = @(Get-Process -Name vodka -ErrorAction SilentlyContinue); "
+              "if (!$runners.Count) { exit 0 }; $runners | "
+              "ForEach-Object { if ($_.Path) { "
+              "Write-Output ($_.Id.ToString()+'|'+$_.StartTime.ToUniversalTime().Ticks+'|'+$_.Path) } }")
+    result = subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                                     creationflags=subprocess.CREATE_NO_WINDOW).decode("utf-8-sig")
+    require(result.strip(), "No running VODKA process. Only the staged files can be verified.")
+    pids = []
+    modified = (root / "vise.log").stat().st_mtime_ns
+    for line in result.splitlines():
+        pid, ticks, path = line.split("|", 2)
+        if Path(path) == root / "vodka.exe" and (int(ticks) - 621355968000000000) * 100 <= modified:
+            pids.append(int(pid))
+    require(len(pids) == 1, "No unique running VODKA process for this runner and log")
+    return pids[0]
+
+
+def session_lines(root):
+    log = checked(root, "vise.log").read_text(encoding="utf8", errors="replace").lower()
+    return log.rsplit("vise_core bootstrap started", 1)[-1].replace("\\", "/").splitlines()
+
+
+def live_meshes(lines, records):
+    expected = set(active_lods(records).values())
+    by_leaf = {Path(n).name: n for n in expected}
+    bound = set()
+    for line in lines:
+        if "[stream:" not in line or ".zdd " not in line:
+            continue
+        path = line.partition(".zdd ")[0] + ".zdd"
+        n = by_leaf.get(path.rsplit("/", 1)[-1])
+        if not n:
+            continue
+        if ("[stream:registered_addon]" in line and " typeid=4 " in line or
+                "[stream:replaced_late]" in line and "typeid=4 rsc=1" in line):
+            if path.endswith("/" + n.lower()):
+                bound.add(n)
+            else:
+                bound.discard(n)
+        elif "[stream:failed" in line:
+            bound.discard(n)
+        # A later skipped_loaded cannot establish an initial binding.
+    print(f"VISE session: {len(bound)}/{len(expected)} medium and low drawable files bound")
+    require(bound == expected, "Waiting for VISE VFS to bind inactive model slots: " +
+            ", ".join(Path(n).name for n in sorted(expected - bound)))
+
+
+def bound_motions(lines):
+    by_leaf = {Path(n).name: n for n in MOTIONS}
+    bound = set()
+    for line in lines:
+        if "[stream:" not in line or ".zcd " not in line:
+            continue
+        path = line.partition(".zcd ")[0] + ".zcd"
+        n = by_leaf.get(path.rsplit("/", 1)[-1])
+        if not n:
+            continue
+        registered = "[stream:registered_addon]" in line and (
+            " typeid=67 " in line or line.endswith(" (registered)"))
+        replaced = "[stream:replaced_late]" in line and "typeid=67 rsc=1" in line
+        if registered or replaced:
+            if path.endswith("/" + n.lower()):
+                bound.add(n)
+            else:
+                bound.discard(n)
+        elif any(word in line for word in ("[stream:failed", "[stream:registered_addon]", "[stream:replaced_late]")):
+            bound.discard(n)
+    return bound
+
+
+def live_plumage(lines):
+    """Separate TTDB reads, engine status and the user's visual confirmation."""
+    # A hot ASI has to receive its own reply from Luau. No reuse across a
+    # stopped pool, an unloaded script or a previous plugin generation.
+    report = ""
+    for line in lines:
+        provider_reset = "[vise-textures]" in line and (
+            "unloaded" in line or "standby" in line or "hook not active" in line or
+            "doing nothing:" in line or " loaded (" in line)
+        if ("kingfisher:" in line and (" spawn tls slot " in line or "plumage provider " in line)
+                or "kingfisherplumage: ready" in line or provider_reset):
+            report = ""
+        if "kingfisher: plumage mask=" in line:
+            report = line
+    match = re.search(r"plumage mask=([0-9a-f]{3}) provider=(\w+)", report)
+    current = texture_session(lines)
+    keys = list(TARGET_ALBEDOS.values())
+    seen = {int(m[1], 16) for line in current if (m := re.search(r"\bread ([0-9a-f]{16}): bytes \d+-\d+", line))}
+    print(f"VISE session: texture reads logged for {len(seen.intersection(keys))}/{len(keys)} GBW maps")
+    require(match, "Waiting for the GBW plumage script to report to this plugin generation")
+    mask = int(match[1], 16)
+    missing = [name for i, name in enumerate(TARGET_ALBEDOS) if not mask & (1 << i)]
+    print(f"GBW: last texture-set report {len(keys)-len(missing)}/{len(keys)}, provider {match[2]}")
+    require(match[2] == "serving", "The plumage count is cached. No live texture service confirmed.")
+    require(not missing, "Waiting for the game to load: " + ", ".join(missing))
+    require(seen.intersection(keys), "No current GBW texture reads logged by VISE")
+
+
+def live_status(root, records, version=None):
+    """Collect independent evidence even when the other channels are pending."""
+    pid = runner_pid(root)
+    lines = session_lines(root)
+    versions = [line for line in lines if "kingfisher: " in line and " spawn tls slot " in line]
+    problems = []
+    if version:
+        missing = [Path(name).name for name in sorted(MOTIONS - bound_motions(lines))]
+        print(f"VISE session: {len(MOTIONS)-len(missing)}/{len(MOTIONS)} motion dictionaries registered")
+        if missing or not MOTIONS <= records.keys():
+            problems.append("Waiting for VISE VFS rescan: " + ", ".join(missing))
+    try:
+        live_meshes(lines, records)
+    except ValueError as error:
+        problems.append(str(error))
+    try:
+        verify_pool(texture_session(lines))
+        print("PASS current texture provider served the extended pool and registered all 12 maps")
+    except ValueError as error:
+        problems.append(str(error))
+    if version and PLUMAGE in records:
+        try:
+            live_plumage(lines)
+        except ValueError as error:
+            problems.append(str(error))
+    latest = versions[-1] if versions else ""
+    print(f"VISE session: pid={pid}, {latest or 'missing GBW startup record'}")
+    if version:
+        if f"kingfisher: {version.lower()} spawn tls slot " not in latest:
+            problems.append(f"Waiting for {version}. Use Reload GBW Only (alpha.6) or 只重载观鸟模组 (alpha.7). Avoid global reload.")
+        elif not re.search(rf"\bpid={pid}\b", latest):
+            problems.append("GBW startup PID does not match this running session")
+        else:
+            last_boot = len(lines) - 1 - lines[::-1].index(latest)
+            if not any("kingfisher: vise debug menu ready" in line for line in lines[last_boot+1:]):
+                problems.append("Waiting for the current GBW debug menu")
+            # The hot shadow is the file actually loaded by VISE. A matching
+            # release number alone cannot distinguish two local builds.
+            shadows = list((root / "plugins/.vise-hot").glob(f"Kingfisher.*.{pid}.asi"))
+            if shadows:
+                shadow = max(shadows, key=lambda file: file.stat().st_mtime_ns)
+                require(digest(shadow) == records[PLUGIN], "Loaded GBW shadow differs from staged plugin")
+                print("PASS GBW shadow matches staged plugin")
+    else:
+        # Earlier versions wrote a PID only on transitions.
+        pids = [m[1] for line in lines if "kingfisher: " in line and (m := re.search(r"\bpid=(\d+)\b", line))]
+        if not pids or int(pids[-1]) != pid:
+            problems.append("Waiting for confirmation of current GBW process")
+    require(not problems, "\n".join(problems))
+
+
+def manage(mode, runner, package_dir=ROOT, grid=False, game=None, manual_bootstrap_pid=None):
+    if manual_bootstrap_pid is not None:
+        require(mode == "hot", "Manual bootstrap is only for hot plugin staging")
+    models_only = mode == "hot-models"
+    hot = mode in ("hot", "hot-models")
+    if hot:
+        mode = "update"
     root = outside_game(runner.resolve(strict=True))
     if mode == "check-deps":
         runner_ready(root)
@@ -391,7 +659,24 @@ def manage(mode, runner, package_dir=ROOT, grid=False, game=None):
             old = None
         else:
             old = verified(root, RECEIPT)
-            paths = ALL if GRID[0] in old else CORE
+            paths = tuple(old)
+            if mode in ("check-hot", "check-models"):
+                full = verified(package_dir, package_manifest(package_dir))
+                version = (package_dir / "VERSION").read_text(encoding="utf8").strip()
+                live_status(root, old, version if mode == "check-hot" else None)
+                require(all(old[alias] == full[n] for n, alias in active_lods(old).items()),
+                        "The registered model generation differs from this package")
+                if mode == "check-hot":
+                    require(all(old.get(n) == full[n] for n in (*HOT, *MOTIONS)
+                                if n in paths or n in MOTIONS or n == PLUMAGE),
+                            "Plugin, scripts or motion files differ from this package")
+            if mode == "update":
+                paths = ALL if GRID[0] in old else CORE
+                if set(old) in SINGLE + LEGACY:
+                    require(not hot, "Hot update needs the four-species base in the external loader")
+                    # Report a running game before trying to load table deltas.
+                    # Check again in publish after the package has been read.
+                    offline()
         if mode in ("install", "update"):
             package_dir = outside_game(package_dir.resolve(strict=True))
             manifest = package_manifest(package_dir)
@@ -410,6 +695,37 @@ def manage(mode, runner, package_dir=ROOT, grid=False, game=None):
             if old:
                 # A local install may use a private Progress photo. Keep it across code reloads.
                 records[PHOTO] = old[PHOTO]
+                if hot or MODEL_LAYERS & old.keys():
+                    plan_lods(package_dir, records, old, merged)
+                records.update((n, value) for n, value in old.items() if n in RETAINED)
+                if hot or records.keys() - old.keys() == MOTIONS:
+                    blocked = [n for n, v in records.items() if old.get(n) != v and
+                               n not in HOT and not (n in (MOTIONS | MODEL_LAYERS) and n not in old)]
+                    require(not blocked, f"No safe live binding for these changes: {blocked}")
+                if models_only:
+                    require(MOTIONS <= old.keys() and all(old[n] == full[n] for n in MOTIONS),
+                            "Model-only staging requires matching mounted motions")
+                    records = {**old, **{n: records[n] for n in MODEL_LAYERS if n in records}}
+                if hot:
+                    preflight(root, records, owned=old)
+                    if manual_bootstrap_pid is not None:
+                        require({n for n in records if old.get(n) != records[n]} == {PLUGIN}
+                                and records.keys() == old.keys(), "Bootstrap permits the GBW plugin only")
+                        require(runner_pid(root) == manual_bootstrap_pid, "Manual bootstrap PID changed")
+                        lines = session_lines(root)
+                        require(any("standby" in line and "nothing hooked" in line
+                                    for line in texture_session(lines)),
+                                "Refusing a broad reload with a live texture provider")
+                        # Both LOD generations work with this ASI. Resident
+                        # slots may still be using the previous model.
+                        require(bound_motions(lines) == MOTIONS,
+                                "Missing GBW animation registrations for manual bootstrap")
+                    elif records[PLUGIN] != old[PLUGIN] and (root / "vise.log").is_file():
+                        lines = session_lines(root)
+                        banners = [line for line in lines if "kingfisher: " in line and " spawn tls slot " in line]
+                        if banners and "pid=" not in banners[-1] and not any("enable_plugin_watch=true" in line for line in lines):
+                            raise ValueError("No targeted GBW reload in the active plugin. Keep it and use hot-models.")
+                paths = tuple(records)
             if target:
                 require(mode == "install", "Missing installed stock pool link")
                 link_pool(root, target)
@@ -420,21 +736,35 @@ def manage(mode, runner, package_dir=ROOT, grid=False, game=None):
                 if target:
                     unlink_pool(root)
                 raise
-            if mode == "update":
+            if mode == "update" and hot and (records.keys() - old.keys()) & (MOTIONS | MODEL_LAYERS):
+                print("Staged independent stream assets. Use VISE VFS > Rescan mods/ & mods/stream/.")
                 if records[PLUGIN] != old[PLUGIN]:
-                    print("VISE > Reload Eligible Plugins.")
+                    print("Use Grand Bird Watch > Reload GBW Only (alpha.6) or 只重载观鸟模组 (alpha.7). Avoid global reload.")
+                print("Verify model bindings with check-models." if models_only else
+                      "Verify bindings, texture provider and plugin version with check-hot.")
+            elif mode == "update" and (set(old) in SINGLE + LEGACY or any(
+                    name in BIRD_ASSETS and old.get(name) != value for name, value in records.items())):
+                print("Offline species upgrade in legacy layout. No live activation verified.")
+            elif manual_bootstrap_pid is not None:
+                print("GBW staged only. Pending user-controlled reload. Texture provider remains disconnected.")
+            elif mode == "update":
+                if records[PLUGIN] != old[PLUGIN]:
+                    print("Use Grand Bird Watch > Reload GBW Only (alpha.6) or 只重载观鸟模组 (alpha.7). Avoid global reload.")
                 if old.get(GRID[0]) != records.get(GRID[0]):
                     print("Close Progress, use VISE VFS > Rescan mods/ & mods/stream/, then reopen Birds.")
                 print("Luau scripts use the script watcher.")
-    print(f"PASS {mode}: {len(paths)} Kingfisher files. Progress grid: {GRID[0] in paths}")
+    action = "hot staging" if hot else mode
+    print(f"PASS {action}: {len(paths)} Grand Bird Watch files. Progress grid: {GRID[0] in paths}")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("mode", choices=("paths", "package", "check-deps", "doctor", "install", "check", "check-log", "update", "remove"))
+    ap.add_argument("mode", choices=("paths", "package", "check-deps", "doctor", "install", "check", "check-log", "check-hot", "check-models", "hot", "hot-models", "update", "remove"))
     ap.add_argument("--runner", type=Path)
     ap.add_argument("--game", type=Path)
     ap.add_argument("--package", type=Path, default=ROOT)
+    ap.add_argument("--manual-bootstrap-pid", type=int,
+                    help="Explicitly approved, single-session staging for an old plugin with textures already offline")
     ap.add_argument("--grid", action="store_true", help="Include the optional Progress grid on first install")
     args = ap.parse_args()
     if args.grid and args.mode not in ("doctor", "install"):
@@ -452,7 +782,7 @@ def main():
             return package(args.package)
         if not args.runner:
             ap.error("--runner is required")
-        manage(args.mode, args.runner, args.package, args.grid, args.game)
+        manage(args.mode, args.runner, args.package, args.grid, args.game, args.manual_bootstrap_pid)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(f"Kingfisher: {error}")
 

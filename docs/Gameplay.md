@@ -5,11 +5,11 @@
 ## Behavior
 
 All new kingfishers start at 1x, including ambient birds, manual spawns
-and Test Fishing birds. Enable **More Tools** and use **Toggle 10x Size**
+and Test Fishing birds. Enable **更多翠鸟工具** and use **切换十倍大小**
 to enlarge new birds for inspection. Existing birds retain their size.
 The plugin restores the original scale on unload. Fish size varies from
 50% to 110% relative to the bird's scale at the start of the hunt.
-Test Fishing uses a visible manual perch bird or creates one facing the player.
+A fishing test clears all manual birds and creates a fresh one at a visible perch.
 It flies to nearby water, dives and returns to its original
 perch. It stays there until Stop Test. The Prey row distinguishes
 the spawned prop from a fish moved to the target grip position.
@@ -34,15 +34,15 @@ Only future ambient selections are affected. Unload restores the directory
 entries still owned by this plugin. Published copies stay valid until process
 exit for outstanding readers (about 10 KiB per full reload).
 
-Under **More Tools**, **Bird Pools** shows **10 / 10 verified** after the
+Under **更多翠鸟工具**, **鸟类种群** shows **10 / 10 verified** after the
 game's population queries return the expected counts and kingfisher model.
-Missing data or a conflicting pool blocks installation. Check **Wild KF (120 m)** separately for birds actually present. Try watching the shoreline
+Missing data or a conflicting pool blocks installation. Check **野生翠鸟（120 米）** separately for birds actually present. Try watching the shoreline
 25–40 m from `X -1001.76, Y 1794.48`, where the map references an egret pool.
 Scene eligibility and random selection can still prevent a sighting.
 
 ### Refresh Nearby Birds
 
-In **Grand Bird Watch**, press **Refresh Nearby Birds** to refresh all live
+In **Grand Bird Watch**, press **刷新附近野生鸟** to refresh all live
 ambient birds within 120 m of the player, including wild kingfishers. The
 plugin skips mission, replay, tool and attached birds and tracks its own
 manual spawns separately. It requests removal on the script thread and
@@ -51,31 +51,37 @@ The engine selects species using its normal pools, including the installed
 kingfisher weights. Site availability, visibility and population budgets
 still apply. A refresh may produce zero kingfishers.
 
-**Bird Refill** shows one total for the current refresh, such as **2 KF / Done**.
+**野生鸟刷新** shows one total for the current refresh, such as **2 KF / Done**.
 Each new wild kingfisher observed during a scan or successfully created by
 a refresh task counts once, even if it leaves. A bird flying into the area
 can count. Manual spawns, fishing tests and later ambient draws are excluded.
 Scans end after eight seconds or early if you leave the area or free roam.
 The result includes pending refresh tasks once they succeed and resets on
-the next refresh. The HUD tracks the closest wild kingfisher for 60 seconds.
+the next refresh. Use **查找翠鸟一次（120 米）** separately for a marker.
 
 ### Wild KF (120 m)
 
+**查找翠鸟一次（120 米）** and **查找一次（120 米）** are off by default. Each click takes
+one snapshot. The HUD follows only that bird for up to 60 seconds. Losing it,
+switching species or reaching the time limit stops tracking. Spawns and
+refreshes never start Find. Daytime fishing uses a separate 43 m discovery
+check every 4.5 seconds when stationary. It pauses during previews.
+
 **More Tools → Auto Perch Scan** defaults to **Off**. Native population
-spawns and manual **Refresh Nearby Birds** remain active. Turn it on to
+spawns and manual **刷新附近野生鸟** remain active. Turn it on to
 scan native shoreline perches within 120 m every 4.5 seconds. It considers elevated sites first, checks
 for free, dry footing and keeps a 6 m buffer around the player. Wild birds
 can spawn outside the camera view. A successful draw places a kingfisher
 on the selected perch facing mapped water. If no site qualifies, the
-controller skips that area. **Perch Map** visibility only affects markers.
+controller skips that area. **地图显示全部生成点** visibility only affects markers.
 
 The controller draws once per area with 28 m spacing. An existing wild
 kingfisher suppresses nearby draws. The area becomes eligible again after
-20 seconds outside the scan or on **Refresh Nearby Birds**. The nearest
+20 seconds outside the scan or on **刷新附近野生鸟**. The nearest
 supported wader within 35 m determines the pool. Without one, the controller
 uses the seven-entry mixed wetland pool. A live waterbird is optional.
 
-**Spawn Rate** defaults to **3x**. Left and right adjust the next draw.
+**野生翠鸟出现频率** defaults to **3x**. Left and right adjust the next draw.
 The chance is the multiplier divided by the verified pool size, capped
 at 100%. The engine's own population weights and manual spawns are unchanged.
 
@@ -85,9 +91,9 @@ at 100%. The engine's own population weights and manual spawns are unchanged.
 | White ibis | 25% | 75% |
 | Spoonbill, wood stork or no nearby wader | 14.3% | 42.9% |
 
-**7x** wins every eligible draw. A win queues a task. **Bird Refill**
-counts confirmed birds for the current refresh. **Wild KF (120 m)** shows
-living wild birds and the nearest distance. When an undisturbed mod bird
+**7x** wins every eligible draw. A win queues a task. **野生鸟刷新**
+counts confirmed birds for the current refresh. **野生翠鸟（120 米）** shows
+the last requested count and distance. When an undisturbed mod bird
 flies 12 m from its feeding area the game receives a low flight target
 over that water. A frightened bird can still leave the area.
 
@@ -101,13 +107,15 @@ Yellow covers the other points. These include low wading sites. The
 scenario identifies a bird activity and position. The supporting object
 is unknown. The coordinates stay fixed even if the rendered mesh moves.
 
-**Grand Bird Watch → Perch Map** starts **Off**. Choose **Elevated** for raised
-sites or **All** for every indexed shoreline site. **Off** clears the markers. The map shows
-the nearest 24 shoreline perches without a distance cutoff. Green pins mark
-raised sites, and yellow pins mark the others.
-**More Tools → Next Perches** cycles pages. **Perch Sites** on the main
-page shows the range, count and first distance. The map includes occupied and submerged
-points for inspection. Birds at different sites can rest concurrently.
+**Grand Bird Watch → Spawn Map** starts **Off** for all four birds. The
+right-hand atlas draws every candidate for the selected species. Green marks
+roosts or high kingfisher perches, yellow marks feeding, hunting or other
+shoreline points. Small clusters can overlap at world scale. Set a waypoint
+and switch **地图范围** to 2 km or 500 m to inspect that area. Clearing the
+waypoint returns the focus to the player. The game’s native map gets the
+nearest 24 exact pins per page. **下一批地图标记** advances the page. **地图标记**
+shows its range, count and first distance. **只看高处栖枝** filters only
+kingfishers. The map includes occupied and submerged points for inspection. Birds at different sites can rest concurrently.
 One active controller handles watch, flight and fishing. It plays stock
 sparrow clips at the indexed coordinates without reserving a live engine
 scenario handle.
@@ -133,19 +141,23 @@ If the game has cached the dataset, the new entry is read at the next launch.
 ## Fishing and flight
 
 Open **Grand Bird Watch → Animation Preview** to inspect a single clip.
-Select **Animation** and a **Variant** number, then press **Play Once**.
+Select **选择动作** and a **动作编号** number, then press **播放所选动作一次**.
 The first press creates a separate bird four metres ahead of the camera
-(six at 10x), facing the camera two metres above the local ground.
+(six at 10x). Standard flight clips start two metres above the ground.
+The three new species' custom actions use their foot height at ground level.
+A moving Walk & Pause in Natural mode carries its final position into the
+next action. Changing the preview angle during the run takes effect when
+the walk finishes. Hold Still keeps the original location throughout.
 Aim at dry land where terrain collision has loaded. AI and collision are off.
-Repeat to play another clip on the same bird. **Playback** shows the
-requested clip and status. **Remove Preview** cancels a pending spawn or
+Each playback clears the previous test birds and creates a new bird at the same anchor. **动作进度** shows the
+requested clip and status. **清除所有测试鸟** cancels a pending spawn or
 removes that bird. Turn the toggle off before reloading the plugin.
 
 Preview uses the full clip at original speed and holds its last frame.
 The 81 sparrow clips include four LOD clips and two carried poses for
 the bird. **Death** 1 is the dying motion and 2 through 5 are static poses.
-**Kingfisher** 1 through 3 show the original dive, return and feeding clips.
-Use **Test Fishing** for the full route, live fish, impacts and swallow timing.
+The separate kingfisher actions show the original dive, return and feeding clips.
+Use **翠鸟俯冲捕鱼并返回** for the full route, live fish, impacts and swallow timing.
 
 In normal fishing, a bird leaving a perch uses a level or rising takeoff.
 The script switches between acceleration, fast wingbeats, short bounds on
@@ -231,8 +243,8 @@ It dives toward the perch, returns along the verified path, beats and
 swallows its catch, then watches again. After 24 seconds of unsuccessful
 water searches it leaves the perch to look elsewhere. A disturbance
 or a manual test can interrupt the watch.
-**Test Fishing** keeps its original camera-facing perch and waits for
-**Stop Test** after a single outing.
+**翠鸟俯冲捕鱼并返回** keeps its original camera-facing perch and waits for
+**停止捕鱼或落枝** after a single outing.
 
 **Call** uses [Marie-Lan Taÿ Pamart's lake crossing recording, XC476785](https://xeno-canto.org/476785)
 during free flight, takeoff and empty-bill flight. **Sing** uses the
@@ -255,29 +267,30 @@ Without an output device, hunting continues and audio retries on a later call.
 
 Open VISE Menu with F4 or Insert and choose **Extensions & Custom Menus**
 then **Grand Bird Watch**. The menu is optional. The plugin retries
-registration if VISE Menu loads later. **More Tools** expands the page
+registration if VISE Menu loads later. **更多翠鸟工具** expands the page
 to show perching, size, audio previews, logging and detailed statistics.
 
 | Control | Behavior |
 | --- | --- |
-| Spawn Rate | Change the wild kingfisher chance per eligible perch area from 0.5x to 7x. Default 3x. |
-| Spawn Kingfisher | Spawn facing you at a free on-screen native perch within 120 m, elevated sites first. Stop Test releases it. |
-| Refresh Nearby Birds | Refill local ambient birds using the current population pools. See Bird Refill for results. |
-| Find Kingfisher | Mark the closest tracked wild kingfisher, falling back to a manual bird. |
-| Perch Map | Defaults to Off. Choose elevated or all native shoreline points. |
-| Next Perches | Cycle through pages of 24 markers. |
-| Spawn in View | Under More Tools, spawn facing you 4.5 m along the camera center line, extending to 6 m near the player. |
-| Perch Nearby | Fly to an indexed point within 25 m and stay until Stop Test. |
-| Test Fishing | Look at a native perch. Test fishing there, then press again after the bird returns to repeat. Same as Ctrl+Shift+K. |
-| Preview Call | Play a three-whistle flight burst at the center of the stereo field. |
-| Preview Sing | Play the perched phrase once at the center of the stereo field. |
-| Stop Test | Cancel a manual hunt. Existing birds and queued spawns are preserved. |
-| Write Debug Log | Log a status snapshot to vise.log. Same as Ctrl+Shift+J. |
+| 野生翠鸟出现频率 | Change the wild kingfisher chance per eligible perch area from 0.5x to 7x. Default 3x. |
+| 在水边栖枝生成翠鸟 | Spawn facing you at a free on-screen native perch within 120 m, elevated sites first. Stop Test releases it. |
+| 刷新附近野生鸟 | Refill local ambient birds using the current population pools. See Bird Refill for results. |
+| 查找翠鸟一次（120 米） | Mark the closest tracked wild kingfisher, falling back to a manual bird. |
+| 地图显示全部生成点 | Show the selected bird's full atlas and native pins. Off by default. |
+| Map View / Next Sites | Zoom around a waypoint or player, or page through 24 native pins. |
+| 生成方式 | Natural follows the daily routine. Fixed previews preserve the position across new birds. |
+| 在眼前生成 | Place the selected bird ahead of the camera. |
+| 在附近栖息地生成 | Use a nearby suitable site for the selected bird and time of day. |
+| 翠鸟飞上附近树枝 | Fly to an indexed point within 25 m and stay until Stop Test. |
+| 翠鸟俯冲捕鱼并返回 | Look at a native perch. Test fishing there, then press again after the bird returns to repeat. Same as Ctrl+Shift+K. |
+| 试听翠鸟飞行叫声 | Play a three-whistle flight burst at the center of the stereo field. |
+| 试听翠鸟枝头鸣声 | Play the perched phrase once at the center of the stereo field. |
+| 停止捕鱼或落枝 | Cancel a manual hunt. Existing birds and queued spawns are preserved. |
+| 写入调试日志 | Log a status snapshot to vise.log. Same as Ctrl+Shift+J. |
 
 Test Fishing starts at an on-screen native perch within 120 m. Objects
 between the camera and the perch do not disqualify a site. The controller
-checks body clearance, the approach and the water lane. It prefers
-a perched manual bird from Spawn Kingfisher. For each perch the controller first rechecks
+checks body clearance, the approach and the water lane. Each request creates a fresh bird. For each perch the controller first rechecks
 the last accepted dive if in range, then tries up to eight water targets
 from the game's water and terrain maps. A world-aligned spiral samples
 the remaining area within 50 m of the perch. Test Fishing measures live
@@ -288,7 +301,7 @@ frames for up to six seconds. Last Action and vise.log distinguish missing
 water readings, ground, height, player proximity, timeouts and blocked
 flights. The log identifies body, approach and water lane obstructions.
 
-Each click on **Spawn in View** queues a separate spawn, even during a hunt or while earlier
+Each click on **在眼前生成** queues a separate spawn, even during a hunt or while earlier
 requests are loading. There is no manual spawn cooldown. The plugin uses
 VISE Menu's async ped task helper to load the model, submit each request
 and confirm the returned entity's model. Created / Pending / Failed counts
@@ -300,8 +313,7 @@ The HUD marks the most recent result for 60 seconds. A projected marker
 can still be behind scenery. Use Write Debug Log to record locator status.
 The plugin reads Vodka's TLS mapping at startup and logs the script slot
 used by the bundled VISE task helper. The slot can differ between runs.
-The live count checks tracked birds about every 250 ms. It draws on the
-native nearby list and the wider wetland scan. A reload clears the plugin's
+Find takes a single snapshot of known birds on demand. A reload clears the plugin's
 record of manually spawned birds. The game population type alone cannot
 prove origin.
 

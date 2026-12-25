@@ -6,10 +6,13 @@
 
 namespace kf {
 #include "call.inc"
-enum class Voice { Call, Sing };
+enum class Voice { Call, Sing, Nightjar, Blackbird, Alarm };
 struct Recording {const int16_t* pcm; unsigned bytes;};
 static_assert(callEnds[3]*2==sizeof(callPcm));
 constexpr Recording recording(Voice voice,unsigned notes=3) {
+    if(voice==Voice::Blackbird) return {blackbirdPcm,sizeof(blackbirdPcm)};
+    if(voice==Voice::Alarm) return {alarmPcm,sizeof(alarmPcm)};
+    if(voice==Voice::Nightjar) return {nightjarPcm,sizeof(nightjarPcm)};
     return voice==Voice::Call?Recording{callPcm,2*callEnds[std::clamp(notes,2u,4u)-1]}:Recording{singPcm,sizeof(singPcm)};
 }
 constexpr unsigned duration(Voice voice,unsigned notes=3) {
@@ -28,6 +31,28 @@ inline CallMix mixCall(Vector3 source, Vector3 camera, float yaw) {
     // GTA VI camera yaw is in radians, with zero looking along +Y.
     const float pan=std::clamp((x*std::cos(yaw)+y*std::sin(yaw))/std::max(1.f,distance),-.92f,.92f);
     const float gain=.48f*std::min(1.f,(42.f-distance)/12.f)*5.f/std::max(5.f,distance);
+    return {gain*std::sqrt(.5f-.5f*pan),gain*std::sqrt(.5f+.5f*pan)};
+}
+
+// The song carries across the park. Keep the field recording audible at a
+// typical spawn distance while preserving a short, smooth edge to its range.
+inline CallMix mixBlackbird(Vector3 source,Vector3 camera,float yaw) {
+    const float x=source.x-camera.x,y=source.y-camera.y;
+    const float distance=std::hypot(x,y,source.z-camera.z);
+    if(!std::isfinite(distance) || !std::isfinite(yaw) || distance>=125.f) return {};
+    const float pan=std::clamp((x*std::cos(yaw)+y*std::sin(yaw))/std::max(1.f,distance),-.92f,.92f);
+    const float gain=.76f*std::min(1.f,(125.f-distance)/25.f)/(1.f+distance/29.f);
+    return {gain*std::sqrt(.5f-.5f*pan),gain*std::sqrt(.5f+.5f*pan)};
+}
+
+// A calling nightjar projects over a much larger territory than the kingfisher.
+// Leave the near field bounded and taper the last 60 m to avoid a hard cutoff.
+inline CallMix mixNightjar(Vector3 source,Vector3 camera,float yaw) {
+    const float x=source.x-camera.x,y=source.y-camera.y;
+    const float distance=std::hypot(x,y,source.z-camera.z);
+    if(!std::isfinite(distance) || !std::isfinite(yaw) || distance>=250.f) return {};
+    const float pan=std::clamp((x*std::cos(yaw)+y*std::sin(yaw))/std::max(1.f,distance),-.92f,.92f);
+    const float gain=.82f*std::min(1.f,(250.f-distance)/60.f)/(1.f+distance/62.f);
     return {gain*std::sqrt(.5f-.5f*pan),gain*std::sqrt(.5f+.5f*pan)};
 }
 

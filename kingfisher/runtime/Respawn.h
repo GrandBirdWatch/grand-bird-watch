@@ -14,7 +14,7 @@ struct Respawn {
     }
     static bool ambient(Bird b,Entity player,V p,const LowFlight& flight) {
         const Entity e=b.e;
-        if(e==previewEntity || e==player || flight.owns(e) || !exists(e) || !b.species ||
+        if((b.species!=model && speciesModel(b.species)) || e==previewEntity || e==player || flight.owns(e) || !exists(e) || !b.species ||
            invoke<uint64_t>(Ent::GET_ENTITY_MODEL,e)!=b.species ||
            !invoke<bool>(Ent::IS_ENTITY_A_PED,e) || PED::IS_PED_A_PLAYER(e) ||
            ENTITY::IS_ENTITY_DEAD(e) || ENTITY::IS_ENTITY_ATTACHED(e) ||

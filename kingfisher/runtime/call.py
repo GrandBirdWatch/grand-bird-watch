@@ -1,4 +1,4 @@
-"""Embed the credited field recording directly, with no procedural substitute."""
+"""Embed five credited field recordings."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -7,6 +7,9 @@ import struct
 import wave
 
 RECORDINGS = (
+    ("blackbird", "XC1180530", "45427a7bf48bd0d7e81adf2304aba10283e391f50ccdd8324aee09a62781e75d"),
+    ("alarm", "XC1136970", "38158669b3b6cad446c400c21ef924b61370d1563775825c66871b37671e302e"),
+    ("nightjar", "XC815589", "211c776444c53fccdbfa0f091c1699e1781e65b99234f8a27ee28707607d66d3"),
     ("call", "XC476785", "986e15f1c3329b719c603fac1da8c3a56aab9b9569c47cf773e4d65d9dc8af15"),
     ("sing", "XC758306", "bd449bb79dd7ed2ab9bca3f2942b106f77cc8102dfc18aac0d5da0554f467d59"),
 )
@@ -45,7 +48,10 @@ def generate(inc, preview):
     with inc.open("w", encoding="ascii") as out:
         out.write("constexpr unsigned callRate = 48000;\n")
         for role, name, digest in RECORDINGS:
-            dest = preview if role == "call" else preview.with_name("kingfisher-sing.wav")
+            dest = preview.with_name({
+                "call": preview.name, "sing": "kingfisher-sing.wav", "nightjar": "nightjar-call.wav",
+                "blackbird": "blackbird-song.wav", "alarm": "blackbird-alarm.wav",
+            }[role])
             pcm = read_clip(name, digest, dest)
             if role == "call":
                 pcm, ends = flight_burst(pcm)

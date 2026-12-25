@@ -1,4 +1,4 @@
-"""Bake the final study onto the game's three original topology levels.
+"""Bake the final study onto the game's four original topology levels.
 
 The separate fragment keeps native bone names and animated axes. Its joint
 offsets are solved at frame zero of the native perch. This avoids embedding
@@ -22,6 +22,11 @@ import head_fit
 
 RIG = 'crb_kingfisher_rig_00'
 FRAGMENT_SHA = '5451cfd9c902bdd1fc416bb2c557ecc100ab1ec7bd4bc539b88d31267f8c9a22'
+
+FRAGMENTS = {
+    FRAGMENT_SHA: DONOR,
+    '177b508bfdf5d1f9e128898f7d3d0d9e34d1b0e600c159a8179b135a42d1a9cd': 'crb_robin_american_m_00',
+}
 
 
 def study(path):
@@ -48,19 +53,24 @@ def game_vec(vec):
     return np.asarray(vec)[[0,2,1]] * [1,-1,1]
 
 
-def fragment(raw, original, native):
+def fragment(raw, original, native, rig=RIG):
     # 1.0.2.1 fragment, layout per vicerpf FORMAT.md. Do not touch the
     # fourth float of each vector: these slots contain bone metadata.
-    if raw[:4] != b'RSC8' or hashlib.sha256(raw[16:]).hexdigest() != FRAGMENT_SHA:
+    source = FRAGMENTS.get(hashlib.sha256(raw[16:]).hexdigest())
+    if (raw[:4] != b'RSC8' or not source or
+            not all(source in m['name'] for m in original.g['meshes'])):
         raise ValueError('Unsupported bird fragment')
     buf = bytearray(raw[16:])
     skel = 0xbd20
     assert unpack_from('<H',buf,skel+108)[0] == 124
     bones, inv, local = [unpack_from('<Q',buf,skel+k)[0]-0x50000000 for k in (40,48,56)]
     for suffix in ('.#ft',''):
-        src = (DONOR+suffix+'\0').encode()
+        src = (source+suffix+'\0').encode()
         assert buf.count(src)==1
-        buf = buf.replace(src,(RIG+suffix+'\0').encode().ljust(len(src),b'\0'))
+        name = (rig+suffix+'\0').encode('ascii')
+        if len(name)>len(src):
+            raise ValueError('Fragment name exceeds the native slot')
+        buf = buf.replace(src,name.ljust(len(src),b'\0'))
     for address, stride, start, old, new in [
         (bones,80,16,pose(original)[0],pose(native)[0]),
         (local,64,48,pose(original)[0],pose(native)[0]),
@@ -103,11 +113,11 @@ def solve(m,approved,qs):
     return mats
 
 
-def transfer(src,dest,a,hi,src_hi,b):
+def fit_vertices(p, norms, hi, src_hi, b):
     """Local affine fit of the high-res deformation on each reduced vertex set."""
     ref=src_hi.view(b['POSITION']).astype(float)
     target=hi.view(b['POSITION']).astype(float)
-    p=src.view(a['POSITION']).astype(float)
+    p=p.astype(float)
     dist,idx=cKDTree(ref).query(p,k=18)
     w=1/(dist**2+.001**2)**1.5
     w/=w.sum(axis=1,keepdims=True)
@@ -119,12 +129,16 @@ def transfer(src,dest,a,hi,src_hi,b):
     fitted=p+coef[:,3]
     exact=dist[:,0]<.00001
     fitted[exact]=target[idx[exact,0]]
-    dest.view(a['POSITION'])[:]=fitted
-    norms=src.view(a['NORMAL']).astype(float)
     # Transfer the correction rather than replacing split/card normals.
     correction=hi.view(b['NORMAL'])-src_hi.view(b['NORMAL'])
-    n=norms+np.einsum('ni,nij->nj',w,correction[idx])
-    dest.view(a['NORMAL'])[:]=n/np.linalg.norm(n,axis=1,keepdims=True)
+    n=norms.astype(float)+np.einsum('ni,nij->nj',w,correction[idx])
+    return fitted,n/np.linalg.norm(n,axis=1,keepdims=True)
+
+
+def transfer(src,dest,a,hi,src_hi,b):
+    fitted,n=fit_vertices(src.view(a['POSITION']),src.view(a['NORMAL']),hi,src_hi,b)
+    dest.view(a['POSITION'])[:]=fitted
+    dest.view(a['NORMAL'])[:]=n
     bounds(dest,a)
 
 
@@ -213,5 +227,5 @@ def verify_drawable(path, model):
         err = np.max(abs(native-pos[:,[0,2,1]]*[1,-1,1]))
         if err < 5.e-6:
             print(f'PASS {path.name}: {len(pos)} positions, max error {err*1000:.5f} mm')
-            return
+            return base, decl
     raise ValueError(f'Position readback failed: {path.name}')

@@ -6,6 +6,7 @@ namespace kf {
 static constexpr shore::Point perchFixture[] = {{{0,12.01871138f,1.193f},0x03006886,true,1,{{0,8,0}}}};
 static std::string mapPayload;
 struct Test {
+    uint64_t currentBird=model,propHash=tigerShark;
     const char* stockName="麻雀";
     const char* shown=nullptr;
     vise_status_t labelResult=VISE_OK;
@@ -14,16 +15,17 @@ struct Test {
     struct List {uint64_t head;U count,capacity,stride,flags;uint64_t pad[2];Entity items[4];}
         list{0,2,32,16,0,{},{sparrow,kf}};
     U population=6;
-    U waterbirds{},removed{},deleteCalls{},radiusScans{};
-    bool denyDelete{},newBird{};
+    U waterbirds{},removed{},deleteCalls{},radiusScans{},pedLists{};
+    bool denyDelete{},newBird{},mixed{};
     U populate{},deferred{},released{},claims{};
-    V playerAt{};
+    V playerAt{},waypoint{};
+    bool routed{},beats{},glide{},frozen{};
     static constexpr uint64_t egret=0x66AF9CE05E7DB99CULL,glossy=0xC9F1FF591AA8C2E2ULL;
     static_assert(offsetof(List,items)==0x28);
-    bool dying{},blockedEvents{},wildAllowed=true,oneShot{};
+    bool dying{},blockedEvents{},wildAllowed=true,oneShot{},delayedStop{},outfitPending{};
     bool water=true,ground=false,mission=false,air=true,loaded=true,playing=false,dead=false,flee=false;
     bool (*pond)(V,float&) = nullptr;
-    float groundZ=1.f;
+    float groundZ=1.f,animTime{},slope{};
     bool prop=false,delayed=false,submerged=false,directFish=false;
     bool perch=true,tree{},blocked{},leavesOnly{};
     float lateral{};
@@ -33,10 +35,11 @@ struct Test {
     float fishScale{},initialScale{},rigScale=1.f;
     Motion active{};
     float pitch{},lowestPitch{};
-    bool bones{},pinned{},missPin{},rotateBones{};
+    bool bones{},pinned{},missPin{},rotateBones{},robinPose{};
+    Site robinFrame{};
     V birdRotation{};
     unsigned pins{},unpins{};
-    U rays{},fishRequests{},headings{};
+    U rays{},fishRequests{},headings{},jointReads{};
     struct Ray {V from,to;} raysInFlight[64]{};
     V loc{0,6,1.2f},fish{},spawnAt{},fishRotation{};
     V bitePoint() const {
@@ -50,10 +53,13 @@ struct Test {
     bool visible{},renderReady=true,projected=true,gone{};
     int alpha{};
     U reveals{},glints{},hour=12;
+    U skin{},outfitRequests{},outfitReleases{};
+    V listener{};
     float glintRange{},glintPower{};
     float camYaw{},camPitch{},spawnYaw{},heading{};
     V eye{};
     U modelRequests{},modelReleases{},retry{};
+    U previewDeaths{};
     U requests=0,starts=0,spawn=0,moves=0,deletes=0,exits=0,releases=0;
     float lowest=10;
 } t;
@@ -75,17 +81,20 @@ std::vector<NearbyPedEntry> find_nearby_peds(const natives::Invoker&,vise::Nativ
 bool submit_ped_create_task(const natives::Invoker&,uint64_t id,vise::Vec3 p,float heading,
                             AsyncEntityTask& task,std::string* reason) noexcept {
     auto& t=kf::t;
-    assert(id==kf::model && !task.active && std::isfinite(heading));
+    assert(kf::speciesModel(id) && !task.active && std::isfinite(heading));
     if(t.retry) {--t.retry;*reason="no_tls_prog";return false;}
+    t.currentBird=id;
     t.spawnYaw=heading;task.active=true;task.strong_handle=++t.spawn;t.spawnAt={p.x,p.y,p.z};
+    task.holder[0]=task.strong_handle;
     return true;
 }
 bool is_transient_task_token_reason(std::string_view s) noexcept {return s=="no_tls_prog";}
 bool submit_object_create_task(const natives::Invoker&,uint64_t model,vise::Vec3 point,
         bool dynamic,bool force,uint32_t flags,AsyncEntityTask& task,std::string*) noexcept {
     auto& t=kf::t;
-    assert(t.directFish && model==kf::tigerShark && !dynamic && !force && !flags && !task.active);
+    assert(t.directFish && model==t.propHash && !dynamic && !force && !flags && !task.active);
     task.active=true;task.strong_handle=0xfe0001;
+    task.holder[0]=task.strong_handle;
     t.fish={point.x,point.y,point.z};
     return true;
 }
@@ -98,6 +107,7 @@ int poll_async_entity_task(AsyncEntityTask& task,vise::NativeHandle& handle,bool
     }
     task={};refused=t.refuse;
     auto e=t.wrongModel?t.sparrow:t.kf;
+    if(!refused) t.removed&=~(1u<<e.a); // test host recycles its one ped slot on completed creation
     handle={e.a,e.b};
     return refused?-1:1;
 }
@@ -111,6 +121,15 @@ static vise_status_t VISE_CALL fake(void*,uint64_t native,vise_native_ctx_v1 *c)
     };
     auto vectorAt=[&](int slot){V v;std::memcpy(&v,arg+slot,16);return v;};
     switch(native) {
+    case N::MAP::IS_WAYPOINT_ACTIVE:put(t.routed);break;
+    case N::MAP::_GET_WAYPOINT_COORDS:put(t.waypoint);break;
+    case NightjarOutfit::requestModelOutfit:
+        assert(arg[0]==species[3].hash);
+        ++t.outfitRequests;put(Entity{arg[1],1});break;
+    case N::MISC::_HAS_OUTFIT_REQUEST_LOADED:put(!t.outfitPending);break;
+    case N::INVENTORY::_APPLY_INVENTORY_ITEM_TO_PED:
+        assert(c->arg_count==5 && arg[0]==3 && !arg[4]);t.skin=U(arg[2]);put(true);break;
+    case N::MISC::_RELEASE_OUTFIT_REQUEST:++t.outfitReleases;break;
     case DiscoveryName::readLabel: {
         assert(c->arg_count==3 && arg[0]==0x8B81E831u && arg[2]==256);
         ++t.reads;
@@ -152,16 +171,16 @@ static vise_status_t VISE_CALL fake(void*,uint64_t native,vise_native_ctx_v1 *c)
         ++t.glints;break;
     case N::CAMERA::GET_FINAL_RENDERED_CAM_ROT:put(V{t.camPitch,0,t.camYaw});break;
     case N::CAMERA::GET_FINAL_RENDERED_CAM_FOV:put(60.f);break;
-    case N::CAMERA::GET_GAMEPLAY_CAM_COORD:put(V{});break;
+    case N::CAMERA::GET_GAMEPLAY_CAM_COORD:put(t.listener);break;
     case N::CAMERA::GET_GAMEPLAY_CAM_ROT:put(V{0,0,t.camYaw});break;
     case N::POPULATION::GET_NUM_MODELS_IN_POPULATION_SET:
         if(arg[0]==0x3bd1b6f7) {put(7u);break;}
         assert(arg[0]==0x7dbe0c9d || arg[0]==0xdd461b86);put(2u);break;
     case N::POPULATION::GET_PED_MODEL_NAME_IN_POPULATION_SET:
         assert(arg[1]==(arg[0]==0x3bd1b6f7?6u:1u));put(model);break;
-    case N::FLOCK::_ALLOW_ANIMAL_WILD_BEHAVIOUR:assert(arg[0]==3);t.wildAllowed=arg[2];break;
-    case N::PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS:assert(arg[0]==3);t.blockedEvents=arg[2];break;
-    case N::TASK::CLEAR_PED_TASKS_IMMEDIATELY:assert(arg[0]==3);t.playing=false;break;
+    case N::FLOCK::_ALLOW_ANIMAL_WILD_BEHAVIOUR:assert(arg[0]==3 || (t.mixed && arg[0]>=10 && arg[0]<=13));t.wildAllowed=arg[2];break;
+    case N::PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS:assert(arg[0]==3 || (t.mixed && arg[0]>=10 && arg[0]<=13));t.blockedEvents=arg[2];break;
+    case N::TASK::CLEAR_PED_TASKS_IMMEDIATELY:assert(arg[0]==3 || (t.mixed && arg[0]>=10 && arg[0]<=13));t.playing=false;break;
     case N::PED::_IS_PED_DYING:put(t.dying);break;
     case N::PED::POPULATE_NOW:assert(!c->arg_count);++t.populate;break;
     case Ent::SET_ENTITY_AS_MISSION_ENTITY:
@@ -199,8 +218,9 @@ static vise_status_t VISE_CALL fake(void*,uint64_t native,vise_native_ctx_v1 *c)
     case Ent::IS_ENTITY_A_PED:put(arg[0]!=4);break;
     case Ent::IS_ENTITY_AN_OBJECT:put(arg[0]==4);break;
     case Ent::GET_ENTITY_MODEL:
+        if(t.mixed && arg[0]>=10 && arg[0]<=17) {put(species[(arg[0]-10)%4].hash);break;}
         if(arg[0]>=10) {put(arg[0]%2?t.glossy:t.egret);break;}
-        put(arg[0]==3 || arg[0]==5?model:arg[0]==4?tigerShark:0x984A14C449F3CDB2ull);break;
+        put(arg[0]==3 || arg[0]==5?t.currentBird:arg[0]==4?t.propHash:0x984A14C449F3CDB2ull);break;
     case Ent::GET_ENTITY_COORDS:
         if(arg[0]>=10) {put(V{0,float(arg[0]),1});break;}
         if(arg[0]==1) {put(t.playerAt);break;}
@@ -225,6 +245,7 @@ static vise_status_t VISE_CALL fake(void*,uint64_t native,vise_native_ctx_v1 *c)
     case N::PED::IS_PED_SHOOTING:put(false);break;
     case N::PED::IS_PED_FLEEING:put(t.flee);break;
     case N::PED::GET_PED_NEARBY_PEDS:
+        ++t.pedLists;
         assert(c->arg_count==4);
         *reinterpret_cast<uintptr_t*>(arg[2])=uintptr_t(&t.list);break;
     case Ent::GET_ENTITY_FORWARD_VECTOR:put(V{0,1,0});break;
@@ -235,13 +256,18 @@ static vise_status_t VISE_CALL fake(void*,uint64_t native,vise_native_ctx_v1 *c)
         put(t.pond?t.pond(vectorAt(0),height):t.water);break;
     }
     case N::MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD:
-        *reinterpret_cast<float*>(arg[2])=t.groundZ;put(t.ground);break;
+        *reinterpret_cast<float*>(arg[2])=t.groundZ+t.slope*vectorAt(0).y;put(t.ground);break;
     case Stream::REQUEST_ANIM_DICT:
-        if(arg[0]==clips::Death[0].dict && !previewEntity.valid()) break;
-        assert(previewEntity.valid() || std::any_of(std::begin(motions),std::end(motions),[&](Motion m){return m.dict==arg[0];}));
+        if(arg[0]==clips::Death[0].dict) {if(!previewEntity.valid()) break; ++t.previewDeaths;}
+        assert(arg[0]==daySleep.dict || arg[0]==nightCall.dict || arg[0]==groundWalk.dict ||
+               arg[0]==wormPull.dict || arg[0]==heronIdle.dict || arg[0]==rest.dict ||
+               arg[0]==clips::Idle[0].dict || previewEntity.valid() || std::any_of(std::begin(species),std::end(species),[&](auto& b){return b.display.dict==arg[0];}) ||
+               std::any_of(std::begin(motions),std::end(motions),[&](Motion m){return m.dict==arg[0];}));
         ++t.requests;break;
     case Stream::HAS_ANIM_DICT_LOADED:put(t.loaded);break;
-    case Stream::REMOVE_ANIM_DICT:if(arg[0]!=clips::Death[0].dict || previewEntity.valid()) ++t.releases;break;
+    case Stream::REMOVE_ANIM_DICT:
+        if(arg[0]==clips::Death[0].dict) {if(!t.previewDeaths) break; --t.previewDeaths;}
+        ++t.releases;break;
     case N::TASK::PLAY_ENTITY_SCRIPTED_ANIM: {
         assert(c->arg_count==3 && arg[0]==3);
         auto p=reinterpret_cast<vise_menu::anims::ScriptedAnimParams*>(arg[2]);
@@ -251,26 +277,44 @@ static vise_status_t VISE_CALL fake(void*,uint64_t native,vise_native_ctx_v1 *c)
             const auto m=group.items[i];
             if(p->anim_dict_hash==m.dict && p->anim_clip_hash==m.clip) t.active=m;
         }
+        for(auto m:{daySleep,nightCall,groundWalk,wormPull,heronIdle}) if(m.dict==p->anim_dict_hash) t.active=m;
+        for(auto& b:species) if(b.display.dict==p->anim_dict_hash) t.active=b.display;
         assert(t.active.dict && p->anim_dict_hash==t.active.dict && p->anim_clip_hash==t.active.clip);
         t.oneShot=p->duration_ms==-1 && p->anim_flags==2 && p->playback_rate==1.f && !p->start_phase;
-        if(previewEntity.valid() && arg[0]==previewEntity.a) assert(t.oneShot);
+        t.frozen=p->duration_ms==-1 && p->anim_flags==2 && p->playback_rate==0.f && !p->start_phase &&
+                 (clips::same(t.active,rest) || (t.currentBird==species[2].hash && clips::same(t.active,groundWalk)));
+        if(previewEntity.valid() && arg[0]==previewEntity.a) assert(t.oneShot || t.frozen);
         else if(p->duration_ms==int(flightLimit)) {
-            assert((p->anim_flags==1 && p->playback_rate==4.f) || (p->anim_flags==2 && p->playback_rate==2.f));
+            const bool flap=clips::same(t.active,clips::Flap[0]) && p->anim_flags==1;
+            const bool beat=flap && p->playback_rate==1.25f;
+            const bool glide=flap && p->playback_rate==.02f;
+            t.beats|=beat;t.glide|=glide;
+            assert(beat || glide || (p->anim_flags==1 && p->playback_rate==4.f) || (p->anim_flags==2 && p->playback_rate==2.f));
             assert(p->start_phase>=0 && p->start_phase<1);
+        } else if(t.active.dict==daySleep.dict) {
+            assert(p->anim_flags==1 && p->duration_ms==-1 && p->playback_rate==1.f);
         } else if(p->anim_flags) {
             assert(t.active.dict==rest.dict && p->duration_ms>=13433 && p->duration_ms<=14113 && p->playback_rate==.3f);
         } else assert(p->duration_ms==int(t.active.ms) && p->playback_rate==1.f);
         t.playing=true;++t.starts;break;
     }
     case Ent::IS_ENTITY_PLAYING_ANIM:assert(arg[0]==3 && arg[4]==1);put(t.playing && arg[2]==t.active.dict && arg[3]==t.active.clip);break;
-    case Ent::GET_ENTITY_ANIM_CURRENT_TIME:assert(t.active.dict!=seek.dict);put(0.f);break;
+    case Ent::GET_ENTITY_ANIM_CURRENT_TIME:assert(t.active.dict!=seek.dict);put(t.animTime);break;
     case Ent::GET_ENTITY_BONE_INDEX_BY_NAME:
         assert(arg[0]==3 && c->arg_count==3);
+        ++t.jointReads;
         put(!t.bones?-1:U(arg[2])==0x34c53e77?71:U(arg[2])==0xbf347eb6?125:U(arg[2])==0x43809ad9?72:
             U(arg[2])==0x41e5d6a1?35:U(arg[2])==0xf242374f?37:U(arg[2])==0x3363e579?40:U(arg[2])==0x0295d8f8?74:-1);break;
     case Ent::GET_WORLD_POSITION_OF_ENTITY_BONE: {
         assert(arg[0]==3 && c->arg_count==3 && t.bones);
         V p=t.loc;
+        if(t.robinPose) {
+            // Native XYZ at F67, independently read from the robin skeleton.
+            const auto point=arg[2]==71?V{-.00276151f,.05199321f,.01554870f}:
+                             arg[2]==72?V{-.00497076f,.06790893f,.02381363f}:
+                                        V{-.00355085f,.05999275f,.00717871f};
+            put(t.robinFrame.point(point.x*1.5f,point.y*1.5f,point.z*1.5f));break;
+        }
         if(arg[2]==35) p.y-=.0355f*t.rigScale;
         if(arg[2]==40 || arg[2]==74) {p.x+=(arg[2]==40?.0134f:-.0134f)*t.rigScale;p.z+=.012f*t.rigScale;}
         if(arg[2]==125) p.y+=.01395f*t.rigScale;
@@ -293,7 +337,9 @@ static vise_status_t VISE_CALL fake(void*,uint64_t native,vise_native_ctx_v1 *c)
             if(t.pinned && !t.missPin) t.fish={t.loc.x,t.loc.y+.04342f*t.rigScale,t.loc.z+.02339f*t.rigScale};}
         else t.fish=vectorAt(2);
         break;
-    case N::TASK::STOP_ANIM_TASK:assert(arg[0]==3 && arg[2]==t.active.dict && arg[3]==t.active.clip);t.playing=false;break;
+    case N::TASK::STOP_ANIM_TASK:assert(arg[0]==3 && arg[2]==t.active.dict && arg[3]==t.active.clip);
+        if(!t.delayedStop) t.playing=false;
+        break;
     case Ent::GET_ENTITY_VELOCITY:assert((arg[0]==3 || arg[0]==5) && c->arg_count==3);put(t.velocity);break;
     case Ent::SET_ENTITY_VELOCITY:
         assert(arg[0]==3 && c->arg_count==4);t.velocity=vectorAt(2);++t.corrections;
@@ -303,11 +349,12 @@ static vise_status_t VISE_CALL fake(void*,uint64_t native,vise_native_ctx_v1 *c)
         }
         break;
     case N::TASK::TASK_FLY_TO_COORD:assert(arg[0]==3 && c->arg_count==7);t.destination=vectorAt(3);++t.exits;break;
-    case queueObject:assert(arg[0]==tigerShark);++t.fishRequests;t.fishVisible=false;t.prop=!t.delayed && !t.directFish;t.fish=vectorAt(1);put(t.directFish?0:1);break;
-    case N::OBJECT::GET_CLOSEST_OBJECT_OF_TYPE:assert(arg[3]==tigerShark && c->arg_count==6);put(t.prop?t.lure:Entity{});break;
+    case queueObject:assert(arg[0]==tigerShark || arg[0]==earthworm);t.propHash=arg[0];++t.fishRequests;t.fishVisible=false;t.prop=!t.delayed && !t.directFish;t.fish=vectorAt(1);put(t.directFish?0:1);break;
+    case N::OBJECT::GET_CLOSEST_OBJECT_OF_TYPE:assert((arg[3]==tigerShark || arg[3]==earthworm) && c->arg_count==6);put(t.prop && arg[3]==t.propHash?t.lure:Entity{});break;
     case N::OBJECT::_SET_OBJECT_SCALE:
         assert(c->arg_count==3 && arg[0]==4 && t.prop);
         std::memcpy(&t.fishScale,arg+2,4);
+        if(t.propHash==earthworm) {assert(t.fishScale>=.01499f && t.fishScale<=1.5f);break;}
         if(!t.fishVisible) {
             assert((t.fishScale>=.5f && t.fishScale<=1.1f) || (t.fishScale>=5.f && t.fishScale<=11.f));
             t.initialScale=t.fishScale;
@@ -327,12 +374,13 @@ static vise_status_t VISE_CALL fake(void*,uint64_t native,vise_native_ctx_v1 *c)
         break;
     }
     case Ent::SET_ENTITY_COLLISION:
+        if(t.mixed && arg[0]>=10 && arg[0]<=13) {assert(arg[2] && arg[3]);break;}
         if(arg[0]==3) {assert(arg[3]);t.collisionOff=!arg[2];}
         else assert(arg[0]==4 && !arg[2]);
         break;
-    case Stream::REQUEST_MODEL:assert(arg[0]==model || arg[0]==tigerShark);++t.modelRequests;break;
-    case Stream::HAS_MODEL_LOADED:assert(arg[0]==model || arg[0]==tigerShark);put(t.modelReady);break;
-    case Stream::SET_MODEL_AS_NO_LONGER_NEEDED:assert(arg[0]==model || arg[0]==tigerShark);++t.modelReleases;break;
+    case Stream::REQUEST_MODEL:assert(speciesModel(arg[0]) || arg[0]==tigerShark || arg[0]==earthworm);++t.modelRequests;break;
+    case Stream::HAS_MODEL_LOADED:assert(speciesModel(arg[0]) || arg[0]==tigerShark || arg[0]==earthworm);put(t.modelReady);break;
+    case Stream::SET_MODEL_AS_NO_LONGER_NEEDED:assert(speciesModel(arg[0]) || arg[0]==tigerShark || arg[0]==earthworm);++t.modelReleases;break;
     case N::PED::GET_CLOSEST_PED:put(false);break;
     default:assert(!"unexpected native");
     }
@@ -373,7 +421,8 @@ static void testMenu() {
     assert(!panel.mount(&broken) && reg.submenu_count()==0);
     assert(panel.mount(api));
     auto printable=[](std::string_view text) {
-        return std::all_of(text.begin(),text.end(),[](unsigned char ch){return ch>=32 && ch<=126;});
+        return text.empty() || (MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),int(text.size()),nullptr,0)>0 &&
+            std::all_of(text.begin(),text.end(),[](unsigned char ch){return ch>=32 && ch!=127;}));
     };
     auto pages=reg.snapshot_submenus();
     assert(pages.size()==1 && pages[0].title=="Grand Bird Watch" && printable(pages[0].description));
@@ -385,15 +434,35 @@ static void testMenu() {
         assert(it!=list.end());
         return *it;
     };
-    assert(rows.size()==13 && rows[0].label=="Spawn Rate" && rows[0].options.at(rows[0].int_value)=="3x");
-    assert(row("Perch Map").int_value==0 && row("Perch Sites").label=="Perch Sites");
-    assert(rows[1].label=="Refresh Nearby Birds" && rows[2].label=="Bird Refill");
-    assert(reg.notify_int(rows[0].handle,8) && Habitat::rateIndex.load()==8);
-    assert(reg.notify_int(rows[0].handle,-1) && Habitat::rateIndex.load()==8);
-    assert(reg.notify_int(rows[0].handle,4) && Habitat::rateIndex.load()==Habitat::standard);
-    assert(reg.invoke_action(rows[1].handle) && commands.exchange(0)==RespawnNearby);
-    assert(reg.invoke_toggle(row("More Tools").handle,true) && panel.refresh(c));
-    assert(reg.invoke_action(row("Toggle 10x Size").handle) && commands.exchange(0)==ToggleScale);
+    assert(rows[0].label=="选择鸟种" && rows[0].options.size()==4);
+    assert(row("羽色贴图").label=="羽色贴图");
+    assert(reg.invoke_action(row("只重载观鸟模组").handle) && commands.exchange(0)==ReloadBirds);
+    {
+        HotReload hot;
+        shore::Map map;
+        static int count=0;
+        auto select=[](const char* name) {assert(name && std::string_view(name)=="Kingfisher.asi");++count;return 1;};
+        assert(!hot.tick(c,map,100,true,true,nullptr));
+        c.wormJob.waiting=true;
+        assert(!hot.tick(c,map,110,true,true,select));
+        c.wormJob.waiting=false;
+        assert(hot.tick(c,map,120,true,true,select));
+        for(U i=1;i<=3;++i) assert(hot.tick(c,map,120+i*100,true,true,select) && !count);
+        assert(hot.tick(c,map,520,true,false,select) && count==1);
+        assert(hot.tick(c,map,700,true,true,select) && count==1);
+        assert(!hot.tick(c,map,5600,true,false,select) && count==1);
+        c={};
+        puts("PASS single-plugin reload waits for owned jobs and never queues an all-plugin reload");
+    }
+    const auto rate=row("野生翠鸟出现频率"),refreshBirds=row("刷新附近野生鸟");
+    assert(rate.options.at(rate.int_value)=="3x" && row("野生鸟刷新").label=="野生鸟刷新");
+    assert(!shore::mapMode.load() && row("生成方式").int_value==0 && row("地图显示全部生成点").label=="地图显示全部生成点");
+    assert(reg.notify_int(rate.handle,8) && Habitat::rateIndex.load()==8);
+    assert(reg.notify_int(rate.handle,-1) && Habitat::rateIndex.load()==8);
+    assert(reg.notify_int(rate.handle,4) && Habitat::rateIndex.load()==Habitat::standard);
+    assert(reg.invoke_action(refreshBirds.handle) && commands.exchange(0)==RespawnNearby);
+    assert(reg.invoke_toggle(row("更多翠鸟工具").handle,true) && panel.refresh(c));
+    assert(reg.invoke_action(row("切换十倍大小").handle) && commands.exchange(0)==ToggleScale);
     for(const auto& item:reg.snapshot_items(menu::id))
         assert(printable(item.label) && printable(item.description) && printable(item.info_text));
     auto press=[&](std::string_view name) {assert(reg.invoke_action(row(name).handle));};
@@ -402,17 +471,18 @@ static void testMenu() {
         assert(panel.refresh(c));
         for(const auto& row:reg.snapshot_items(menu::id)) assert(printable(row.info_text));
     };
+    wildEnabled.store(false);
     assert(!Habitat::autoScan.load());
     heronPools.verified=std::size(HeronPools::targets);
     t.list.count=0;t.gone=true;t.water=false;
     for(U cycle=1;cycle<=16;++cycle) step(4500*cycle);
     assert(!t.radiusScans && !c.habitat.last && !c.habitat.rolls);
-    assert(reg.invoke_toggle(row("Auto Perch Scan").handle,true));
+    assert(reg.invoke_toggle(row("自动搜索栖枝").handle,true));
     step(72001);step(76500);
     assert(t.radiusScans==1 && c.habitat.last==72001);
     step(76501);
     assert(t.radiusScans==2 && c.habitat.last==76501);
-    assert(reg.invoke_toggle(row("Auto Perch Scan").handle,false));
+    assert(reg.invoke_toggle(row("自动搜索栖枝").handle,false));
     step(81001);step(85501);
     assert(t.radiusScans==2 && c.habitat.last==76501);
     heronPools.verified=0;
@@ -422,37 +492,57 @@ static void testMenu() {
     for(int i=0;i<26;++i) page[i]={{float(i),14,1},0,i==1};
     shore::sites=page;
     shore::Map map;
-    assert(panel.refresh(c) && row("Perch Sites").info_text=="Off");
-    assert(reg.notify_int(row("Perch Map").handle,1));
+    assert(reg.invoke_toggle(row("地图显示全部生成点").handle,true) && panel.refresh(c));
     map.update(10,true,t.player);
-    assert(mapPayload=="[[1,1.000,14.000,1.000,1]]");
-    assert(reg.notify_int(row("Perch Map").handle,2));
-    map.update(20,true,t.player);
-    assert(std::count(mapPayload.begin(),mapPayload.end(),'[')==25);
-    press("Next Perches");map.update(30,true,t.player);
-    assert(mapPayload.starts_with("[[24,") && std::count(mapPayload.begin(),mapPayload.end(),'[')==3);
-    assert(panel.refresh(c) && row("Perch Sites").info_text.starts_with("25-26 / 26"));
-    assert(reg.notify_int(row("Perch Map").handle,0));
-    map.update(40,true,t.player);assert(mapPayload=="[]");
+    assert(mapPayload.starts_with("[[1,0.000,14.000,1.000,0],[2,1.000,14.000,1.000,1]"));
+    assert(reg.invoke_toggle(row("只看高处栖枝").handle,true));map.update(12,true,t.player);
+    assert(mapPayload=="[[2,1.000,14.000,1.000,1]]");
+    assert(reg.invoke_toggle(row("只看高处栖枝").handle,false));map.update(14,true,t.player);
+    assert(std::count(mapPayload.begin(),mapPayload.end(),'[')==25 && map.frame.shown==26);
+    press("下一批地图标记");map.update(30,true,t.player);
+    assert(mapPayload.starts_with("[[25,") && std::count(mapPayload.begin(),mapPayload.end(),'[')==3);
+    assert(panel.refresh(c) && row("地图标记").info_text.starts_with("Player | 25-26 / 26"));
+    t.routed=true;t.waypoint={25,14,0};
+    assert(reg.notify_int(row("地图范围").handle,2));
+    map.update(31,true,t.player);assert(mapPayload.starts_with("[[26,") && map.frame.waypoint && !map.page);
+    assert(reg.notify_int(row("选择鸟种").handle,3) && panel.refresh(c));
+    map.update(32,true,t.player);
+    assert(map.kind==3 && map.frame.total>10000 && map.choices.front().key>300000);
+    assert(reg.notify_int(row("选择鸟种").handle,0) && panel.refresh(c));
+    assert(reg.notify_int(row("地图范围").handle,0));
+    assert(reg.invoke_toggle(row("地图显示全部生成点").handle,false));t.routed=false;
+    map.update(40,true,t.player);assert(mapPayload=="[]" && shore::pixels.empty());
     shore::sites=perchFixture;
-    press("Spawn Kingfisher");step(50);step(66);step(82);
+    press("在水边栖枝生成翠鸟");step(50);step(66);step(82);
     assert(t.spawn==1 && !c.flight.wild(t.kf) && t.active.dict==rest.dict && t.rays==0);
     assert(dist(t.loc,perchFixture[0].at)<.1f && !t.exits);
-    press("Stop Test");step(98);assert(!t.playing && !c.flight.birds.front().home);
+    press("停止捕鱼或落枝");step(98);assert(!t.playing && !c.flight.birds.front().home);
     c={};t=Test{};
     puts("PASS native map off, elevated and all, pagination and manual perch spawn");
     auto natural=[&] {
         assert(panel.refresh(c));
-        const auto wild=row("Wild KF (120 m)");
+        const auto wild=row("野生翠鸟（120 米）");
         assert(printable(wild.info_text));
         return wild.info_text;
     };
-    assert(natural()=="Scanning...");
-    const auto herons=row("Bird Pools");
-    assert(herons.label=="Bird Pools" && herons.info_text=="Waiting for population");
-    assert(row("New Bird Size").info_text=="1x");
+    assert(natural()=="Off / use Find Kingfisher");
+    t.list.count=1;
+    for(U i=1;i<=900;++i) step(100*i);
+    assert(!c.findRequests && !c.flight.natural.scanned && !c.locator.tracking && !t.radiusScans && t.pedLists==20);
+    puts("PASS daytime idle 90 s: zero Find, 20 local fishing queries");
+    c={};t=Test{};
+    const auto herons=row("鸟类种群");
+    assert(herons.label=="鸟类种群" && herons.info_text=="Waiting for population");
+    assert(row("新鸟大小").info_text=="1x");
     t.water=false;t.air=false;
-    step(1000);
+    t.hour=22;
+    for(U i=1;i<=16;++i) step(i*1000);
+    assert(!c.flight.natural.scanned && !c.locator.tracking && !t.pedLists && !t.radiusScans);
+    press("查找翠鸟一次（120 米）");step(16001);
+    assert(t.pedLists==1 && !t.radiusScans && c.locator.tracking);
+    for(U i=1;i<=65;++i) step(16001+i*1000);
+    assert(c.findRequests==1 && t.pedLists==1 && !t.radiusScans && !c.locator.tracking);
+    puts("PASS manual Find: zero initial scans, one player list per click, no rescan on 65 idle ticks");
     assert(natural()=="Yes / 1 / Nearest 6.1 m");
     t.list.items[2]=t.kf;t.list.items[3]={5,15};t.list.count=4;
     c.flight.survey(t.player,{});
@@ -476,50 +566,52 @@ static void testMenu() {
     assert(natural()=="Scan unavailable");
     t=Test{};c={};
     t.water=false;t.modelReady=false;t.list.count=1;t.air=false;
-    press("Spawn in View");press("Spawn in View");step(500,false);
+    press("在眼前生成");press("在眼前生成");step(500,false);
     assert(!t.spawn && c.jobs.size()==2 && t.modelRequests==1);
     t.modelReady=true;t.holdSpawn=true;
-    press("Spawn in View");step(510);
+    press("在眼前生成");step(510);
     assert(t.spawn==3 && c.jobs.size()==3 && !t.starts && dist(t.spawnAt,{0,4.5f,0})<.01f);
-    press("Spawn in View");press("Spawn in View");step(520);assert(t.spawn==5 && c.jobs.size()==5);
+    press("在眼前生成");press("在眼前生成");step(520);assert(t.spawn==5 && c.jobs.size()==5);
     t.holdSpawn=false;step(530);
     assert(c.spawned==5 && c.jobs.empty() && t.modelReleases==1);
     t.list.count=2;c.flight.survey(t.player,{});
     assert(natural()=="None detected");
     t.list.count=1;
-    assert(t.visible && t.alpha==255 && t.reveals==5 && marker.projected);
-    assert(row("Created / Pending / Failed").info_text=="5 / 0 / 0");
-    press("Preview Call");step(550);assert(!std::strcmp(c.feedback,"Call played"));
+    assert(t.visible && t.alpha==255 && t.reveals==5 && !c.locator.tracking);
+    assert(row("已生成 / 等待 / 失败").info_text=="5 / 0 / 0");
+    press("试听翠鸟飞行叫声");step(550);step(551);assert(!std::strcmp(c.feedback,"已播放翠鸟飞行叫声"));
     assert(c.whistle.previewLength==duration(Voice::Call));
-    press("Preview Sing");step(555);assert(!std::strcmp(c.feedback,"Sing played"));
+    press("试听翠鸟枝头鸣声");step(555);assert(!std::strcmp(c.feedback,"已播放翠鸟枝头鸣声"));
     assert(c.whistle.previewLength==duration(Voice::Sing));
-    press("Write Debug Log");step(560);assert(c.reports==1);
-    t.retry=1;press("Spawn in View");step(570);assert(t.spawn==5 && c.jobs.size()==1);
+    press("写入调试日志");step(560);assert(c.reports==1);
+    t.retry=1;press("在眼前生成");step(570);assert(t.spawn==5 && c.jobs.size()==1);
     step(580);step(590);assert(c.spawned==6);
-    t.refuse=true;press("Spawn in View");step(600);step(610);assert(c.failed==1);
-    t.refuse=false;t.wrongModel=true;press("Spawn in View");step(620);step(630);assert(c.failed==2);
+    t.refuse=true;press("在眼前生成");step(600);step(610);assert(c.failed==1);
+    t.refuse=false;t.wrongModel=true;press("在眼前生成");step(620);step(630);assert(c.failed==2);
     t.wrongModel=false;
-    press("Test Fishing");step(650);
+    press("翠鸟俯冲捕鱼并返回");step(650);step(651);
     for(U now=651;now<690 && c.mode==Mode::Finding;++now) step(now);
     assert(c.mode==Mode::Idle && !t.starts && t.spawn==8 && std::strstr(c.feedback,"50 m"));
-    t.water=true;press("Test Fishing");step(700);assert(c.mode==Mode::Finding);
+    t.water=true;press("翠鸟俯冲捕鱼并返回");step(700);assert(c.mode==Mode::Finding);
     for(U now=716;now<4800;now+=16) step(now);
     assert(c.mode==Mode::Playing && c.debug && t.prop && t.spawn==9);
     t.list.count=2;c.flight.survey(t.player,{});
     assert(natural()=="None detected");
     t.list.count=1;
     puts("PASS Natural Nearby: count, nearest distance, unknown origin, failed query, Spawn and Test Fishing excluded");
-    press("Spawn in View");press("Spawn in View");press("Spawn in View");step(4810);step(4820);
+    press("在眼前生成");press("在眼前生成");press("在眼前生成");step(4810);step(4820);
     assert(c.spawned==10 && t.spawn==12 && c.mode==Mode::Playing && t.prop);
-    press("Stop Test");step(4830);assert(c.mode==Mode::Idle && !t.prop && t.releases==std::size(motions));
-    t.modelReady=false;press("Spawn in View");step(4850);step(24000);
+    press("停止捕鱼或落枝");step(4830);assert(c.mode==Mode::Idle && !t.prop && t.releases==std::size(motions));
+    t.modelReady=false;press("在眼前生成");step(4850);step(24000);
     assert(c.jobs.empty() && c.failed==3 && t.modelRequests==t.modelReleases);
     assert(t.reveals==10);
     t=Test{};c={};t.water=false;t.renderReady=false;t.camYaw=1.5707963f;
     t.eye={1,2,3};t.camPitch=.52359878f;
-    for(int i=0;i<13;++i) press("Spawn in View");
+    for(int i=0;i<13;++i) press("在眼前生成");
     step(100);step(110);
     assert(dist(t.spawnAt,{1-4.5f*.8660254f,2,5.25f})<.01f && c.spawned==13 && t.reveals==13);
+    assert(!c.locator.tracking);
+    press("查找翠鸟一次（120 米）");step(111);
     assert(std::strstr(marker.text,"Loading") && marker.x==.52f);
     checkHud(1,4);
     t.alpha=0;t.visible=false;t.renderReady=true;step(320);
@@ -529,59 +621,59 @@ static void testMenu() {
     checkHud(1,0);
     step(61000);assert(!marker.text[0]);
     checkHud(0,0);
-    press("Find Kingfisher");step(61100);assert(marker.text[0]);
+    press("查找翠鸟一次（120 米）");step(61100);assert(marker.text[0]);
     t.gone=true;step(61200);assert(!marker.text[0] && !c.locator.tracking);
-    press("Find Kingfisher");step(61300);assert(!marker.text[0]);
-    t.gone=false;t.visible=false;t.alpha=0;press("Find Kingfisher");step(61400);
+    press("查找翠鸟一次（120 米）");step(61300);assert(!marker.text[0]);
+    t.gone=false;t.visible=false;t.alpha=0;press("查找翠鸟一次（120 米）");step(61400);
     assert(c.locator.target==t.kf && !t.visible && !t.alpha && std::strstr(c.locator.info,"Hidden"));
     step(61500,false);assert(!marker.text[0]);
     puts("PASS 13 hidden spawns, alpha reset, camera placement, projection, offscreen, expiry, loss and read-only lookup");
     t=Test{};c={};t.water=false;t.list.count=1;
-    press("Perch Nearby");step(100);assert(!std::strcmp(c.feedback,"No bird - spawn one first"));
+    press("翠鸟飞上附近树枝");step(100);assert(c.jobs.size()==1 && c.jobs.front().perching);
     t.loc={0,6+path[std::size(path)-1].y,1.35f};
     c.locator.start(t.kf,150);
-    press("Perch Nearby");step(200);assert(c.perchOnly && c.subject==t.kf);
+    step(180);step(200);assert(c.perchOnly && c.subject==t.kf);
     for(U now=216;now<9000;now+=16) step(now);
-    assert(c.staying && !c.successes && !c.launches && !t.fishRequests && !t.spawn);
-    assert(!std::strcmp(c.feedback,"Perched") && t.starts>=2 && !t.exits && !t.velocity.z);
-    press("Stop Test");step(9050);assert(!t.playing && c.mode==Mode::Idle);
+    assert(c.staying && !c.successes && !c.launches && !t.fishRequests && t.spawn==1);
+    assert(!std::strcmp(c.feedback,"已落枝") && t.starts>=2 && !t.exits && !t.velocity.z);
+    press("停止捕鱼或落枝");step(9050);assert(!t.playing && c.mode==Mode::Idle);
     const V previous=c.branch.base;
     t=Test{};t.list.count=1;t.loc={0,4,1.25f};t.delayed=true;
-    press("Test Fishing");step(9100);assert(c.mode==Mode::Finding);
+    press("翠鸟俯冲捕鱼并返回");step(9100);step(9101);assert(c.mode==Mode::Finding);
     for(U now=9116;now<20100;now+=16) step(now);
     assert(t.spawn==1 && c.search.reused() && dist(previous,c.branch.base)<.001f);
     assert(c.staying && c.successes==1 && !c.meals && !t.exits && !t.velocity.z);
-    press("Stop Test");step(20100);assert(!t.playing && c.mode==Mode::Idle && t.releases==std::size(motions));
+    press("停止捕鱼或落枝");step(20100);assert(!t.playing && c.mode==Mode::Idle && t.releases==std::size(motions));
     puts("PASS Perch Nearby then Test Fishing with a new branch spawn and no fish, same branch");
     t=Test{};c={};t.water=false;shore::sites={};
-    press("Perch Nearby");step(100);step(116);step(132);
-    press("Stop Test");step(150);assert(c.mode==Mode::Idle && !t.playing && !c.perchOnly);
-    press("Perch Nearby");step(200);
+    press("翠鸟飞上附近树枝");step(100);step(116);step(132);
+    press("停止捕鱼或落枝");step(150);assert(c.mode==Mode::Idle && !t.playing && !c.perchOnly);
+    press("翠鸟飞上附近树枝");step(200);
     for(U now=216;now<6200;now+=16) step(now);
     assert(c.mode==Mode::Idle && std::strstr(c.feedback,"25 m") && !t.exits && !t.fishRequests);
     shore::sites=perchFixture;
     puts("PASS Perch Nearby menu action, dry land, tracked bird, cancellation, missing bird and no safe landing");
     t=Test{};c={};t.list.count=0;t.waterbirds=4;
-    press("Refresh Nearby Birds");step(10);
+    press("刷新附近野生鸟");step(10);
     assert(c.refresh.before.size()==6 && !t.spawn && c.jobs.empty() && t.deleteCalls==6);
-    press("Refresh Nearby Birds");step(20);
+    press("刷新附近野生鸟");step(20);
     assert(t.claims==6 && t.deleteCalls==6 && !t.populate && c.refresh.busy());
     step(310);assert(t.populate==1 && c.refresh.removed==6);
     t.newBird=true;t.water=false;
     step(1810);step(4510);step(8010);
     assert(!c.refresh.busy() && c.refresh.arrivals==1 && c.refresh.kings==1 && !c.flight.owns({5,15}));
-    assert(t.populate==2 && !t.spawn && c.locator.tracking && c.locator.target.a==5);
-    auto result=row("Bird Refill");
-    assert(result.label=="Bird Refill" && result.info_text=="1 KF / Done");
+    assert(t.populate==2 && !t.spawn && !c.locator.tracking && !c.flight.natural.scanned);
+    auto result=row("野生鸟刷新");
+    assert(result.label=="野生鸟刷新" && result.info_text=="1 KF / Done");
     auto refill=[&] {
         assert(panel.refresh(c));
-        return row("Bird Refill").info_text;
+        return row("野生鸟刷新").info_text;
     };
     for(bool refuse:{false,true}) {
         t=Test{};c={};t.list.count=0;t.gone=true;t.water=false;
         heronPools.verified=std::size(HeronPools::targets);
         c.habitat.random.seed(30000);
-        press("Refresh Nearby Birds");step(10);step(310);
+        press("刷新附近野生鸟");step(10);step(310);
         t.newBird=true;step(1810);step(4510);
         assert(refill()=="1 KF / Refilling");
         // Native bird disappears. The final checkpoint queues an async wild bird.
@@ -592,17 +684,17 @@ static void testMenu() {
         auto frozen=refill();
         t.refuse=false;c.enqueue(t.loc,{0,1,0},8100,false,true);
         step(8100);step(8120);assert(refill()==frozen);
-        press("Refresh Nearby Birds");step(8200);assert(refill()=="0 KF / Clearing");
+        press("刷新附近野生鸟");step(8200);assert(refill()=="0 KF / Clearing");
         heronPools.verified=0;
     }
     puts("PASS combined refill count, duplicate scans, departed bird, final async success/refusal, later ambient spawn and reset");
     t=Test{};c={};t.waterbirds=4;t.mission=true;t.list.count=0;
-    press("Refresh Nearby Birds");step(10);
+    press("刷新附近野生鸟");step(10);
     assert(!t.deleteCalls && c.refresh.before.empty());
-    c={};t.population=9;t.mission=false;press("Refresh Nearby Birds");step(20);
+    c={};t.population=9;t.mission=false;press("刷新附近野生鸟");step(20);
     assert(!t.deleteCalls && c.refresh.before.empty());
     t=Test{};c={};t.list.count=0;t.denyDelete=true;c.flight.remember(t.kf,true);
-    press("Refresh Nearby Birds");step(10);step(320);
+    press("刷新附近野生鸟");step(10);step(320);
     assert(t.deleteCalls==1 && t.deferred==1 && t.released==1 && !c.refresh.removed);
     step(330,false);assert(!c.refresh.busy());
     puts("PASS all nearby birds, mixed species, duplicates, mission/tool/manual exclusions, rejected delete and native refill");
@@ -627,7 +719,7 @@ static void testMenu() {
         successes+=c.habitat.wins;
     }
     assert(successes>790 && successes<930);
-    assert(reg.notify_int(rows[0].handle,1));
+    assert(reg.notify_int(rate.handle,1));
     successes=0;
     for(U i=0;i<2000;++i) {
         c.habitat.reset(i);attempt(i);
@@ -635,7 +727,7 @@ static void testMenu() {
     }
     assert(successes>900 && successes<1100);
     for(U index=0;index<std::size(Habitat::rates);++index) {
-        assert(reg.notify_int(rows[0].handle,index));
+        assert(reg.notify_int(rate.handle,index));
         const U rate=Habitat::rates[Habitat::rateIndex.load()];
         for(U size:{2u,4u,7u}) {
             U wins=0;
@@ -644,7 +736,7 @@ static void testMenu() {
             if(rate>=2*size) assert(wins==20000);
         }
     }
-    assert(reg.notify_int(rows[0].handle,Habitat::standard));
+    assert(reg.notify_int(rate.handle,Habitat::standard));
     puts("PASS 3x default, 9 live rate settings, 100% egret and 3/7 without a flock");
     c.habitat.reset(0);c.flight.remember(t.kf,false);
     attempt(2);assert(!c.habitat.rolls);
@@ -654,12 +746,11 @@ static void testMenu() {
     c.spawnTick(100,t.player,0);c.spawnTick(120,t.player,0);
     assert(c.flight.wild(t.kf) && c.flight.owns(t.kf) && t.visible && !t.exits && !c.locator.tracking);
     attempt(430);assert(c.habitat.rolls==1 && std::strstr(c.habitat.info,"Native 0 | Mod 1"));
-    assert(c.habitat.created==1 && natural().starts_with("1 nearby"));
-    c.markRefresh=true;c.markerStart=100;
-    c.trackWild(t.player,{},500);
-    assert(c.locator.tracking && c.locator.target==t.kf);
-    c.trackWild(t.player,{},60100);
-    assert(!c.markRefresh && !c.locator.tracking);
+    assert(c.habitat.created==1 && natural().starts_with("Off"));
+    c.findKingfisher(t.player,{},500);
+    assert(c.locator.tracking && c.locator.target==t.kf && natural().starts_with("1 nearby"));
+    c.locator.update(t.player,60500,true);
+    assert(!c.locator.tracking);
     auto& wetland=c.flight.birds.front();
     assert(wetland.home==perchFixture);
     wetland.home=nullptr; // The following checks simulate departure from a perch.
@@ -678,55 +769,535 @@ static void testMenu() {
     c.refresh.begin(60200,t.player,{},c.flight);
     assert(t.removed&(1u<<3));
     puts("PASS 2000 habitat rolls, duplicate and submerged-site suppression, native priority, wild AI, separate counts, refresh");
-    assert(reg.invoke_toggle(row("More Tools").handle,false) && panel.refresh(c));
-    assert(reg.snapshot_items(menu::id).size()==13);
+    assert(reg.invoke_toggle(row("更多翠鸟工具").handle,false) && panel.refresh(c));
+    assert(reg.snapshot_items(menu::id).size()==rows.size());
     t=Test{};c={};t.ground=true;t.groundZ=3.25f;t.water=false;t.list.count=1;
-    assert(reg.invoke_toggle(row("Animation Preview").handle,true) && panel.refresh(c));
-    assert(row("Animation").options.size()==std::size(clips::groups));
+    assert(reg.invoke_toggle(row("更多通用动作").handle,true) && panel.refresh(c));
+    assert(row("选择动作").options.size()==previewMenu::count);
     U now=2000,played=0;
+    auto drain=[&] {
+        for(int i=0;i<32 && c.cleanup.busy;++i) step(now+=40);
+        assert(!c.cleanup.busy);
+    };
     for(U g=0;g<std::size(clips::groups);++g) {
         auto group=clips::groups[g];
-        assert(reg.notify_int(row("Animation").handle,g) && panel.refresh(c));
-        assert(row("Variant").options.size()==group.count);
+        if(g<previewMenu::count) {
+            assert(reg.notify_int(row("选择动作").handle,g) && panel.refresh(c));
+            assert(row("动作编号").options.size()==group.count);
+        }
         for(U v=0;v<group.count;++v) {
             auto m=group.items[v];
-            assert(row("Variant").options[v]==std::to_string(v+1));
-            assert(reg.notify_int(row("Variant").handle,v));
-            press("Play Once");step(now);
-            if(!played) {step(now+=16);t.list.count=2;}
+            if(g<previewMenu::count) {
+                assert(row("动作编号").options[v]==std::to_string(v+1));
+                assert(reg.notify_int(row("动作编号").handle,v));
+                press("播放所选动作一次");
+            } else press(previewMenu::fishing[v]);
+            step(now);
+            while(c.cleanup.busy && !c.cleanup.blocked) step(now+=40);
+            step(now+=16);t.list.count=2;
             step(now+=16);
-            assert(t.spawn==1 && previewEntity==t.kf && !t.wildAllowed && t.blockedEvents && t.collisionOff);
+            assert(t.spawn==played+1 && t.deleteCalls==played && previewEntity==t.kf && !t.wildAllowed && t.blockedEvents && t.collisionOff);
             assert(t.oneShot && clips::same(m,t.active) && t.starts==++played && c.preview.state==Preview::Playing);
             assert(t.loc.z==5.25f && t.loc.y==4.f && !bird(t.kf,true) && !Respawn::ambient({t.kf,model},t.player,{},c.flight));
             t.loc.z=0;
             step(now+=m.ms+100);step(now+=500);
             assert(t.starts==played && t.loc.z==5.25f && c.flight.birds.empty() && !c.flight.natural.count);
-            assert(row("Playback").info_text.ends_with("Done"));
+            assert(row("动作进度").info_text.ends_with("已完成"));
         }
     }
     assert(played==84 && !t.fishRequests && !t.exits);
-    press("Remove Preview");step(++now);
-    assert(t.deleteCalls==1 && !previewEntity.valid() && !t.blockedEvents && t.wildAllowed && !t.collisionOff);
+    assert(!t.pedLists && !t.radiusScans && !c.flight.natural.scanned && !c.locator.tracking);
+    puts("PASS daylight preview: no ambient ped queries or debug Find across 84 actions");
+    press("清除所有测试鸟");step(++now);
+    drain();assert(t.deleteCalls==84 && !previewEntity.valid() && !t.blockedEvents && t.wildAllowed && !t.collisionOff);
     assert(t.requests==t.releases);
     t=Test{};c={};t.list.count=1;
-    press("Play Once");step(++now);
-    assert(!t.spawn && row("Playback").info_text.ends_with("No ground"));
+    press("播放所选动作一次");step(++now);
+    assert(!t.spawn && row("动作进度").info_text.ends_with("请朝向地面"));
     t.ground=true;t.holdSpawn=true;
-    press("Play Once");step(++now);
-    press("Remove Preview");step(++now);
+    press("播放所选动作一次");step(++now);
+    press("清除所有测试鸟");step(++now);
     t.holdSpawn=false;step(++now);
     assert(!t.starts && !previewEntity.valid() && t.deleteCalls==1 && c.jobs.empty());
-    assert(reg.invoke_toggle(row("Animation Preview").handle,false) && panel.refresh(c));
+    assert(reg.invoke_toggle(row("更多通用动作").handle,false) && panel.refresh(c));
     assert(commands.exchange(0)==ClearPreview);
+    auto changeAction=[&](std::string_view action) {
+        const U spawn=t.spawn,releases=t.releases,deleted=t.deleteCalls;
+        const V at=c.preview.at;
+        press(action);step(++now);
+        assert(c.preview.state==Preview::Retiring && !t.playing);
+        step(now+=80);
+        assert(t.spawn==spawn && t.releases==releases && t.deleteCalls==deleted);
+        step(now+=50);
+        assert(t.deleteCalls==deleted+1 && !previewEntity.valid() && t.releases==releases);
+        step(now+=16);step(now+=16);step(now+=16);
+        if(c.preview.kind==3) step(now+=16);
+        assert(t.spawn==spawn+1 && c.preview.state==Preview::Playing && dist(at,c.preview.at)<.0001f);
+        assert(t.releases==releases+1);
+    };
+    for(U k=1;k<speciesCount;++k) {
+        t=Test{};c={};t.ground=true;t.water=false;t.list.count=1;
+        assert(reg.notify_int(rows[0].handle,k) && panel.refresh(c));
+        step(++now);
+        auto visible=reg.snapshot_items(menu::id);
+        for(auto& r:visible) assert(r.label!="翠鸟俯冲捕鱼并返回" && r.label!="试听翠鸟飞行叫声" && r.label!="在水边栖枝生成翠鸟");
+        for(auto& r:visible) assert(r.label!="Signature" && r.label!="Play Signature");
+        for(const auto& a:menu::actions)
+            assert((a.kind==k)==std::any_of(visible.begin(),visible.end(),[&](const auto& r){return r.label==a.label;}));
+        press(previewMenu::displays[selectedSpecies.load()]);step(++now);step(++now);step(++now);
+        if(k==3) step(++now);
+        assert(t.currentBird==species[k].hash && previewEntity==t.kf && t.oneShot);
+        assert(clips::same(t.active,species[k].display) && c.preview.state==Preview::Playing);
+        assert(std::abs(std::cos(t.heading-t.spawnYaw))<.001f);
+        assert(reg.notify_int(row("观察角度").handle,2));step(++now);
+        assert(std::abs(t.heading-t.spawnYaw)<.001f && t.spawn==1 && t.starts==1);
+        assert(reg.notify_int(row("观察角度").handle,0));
+        if(k==1) {
+            changeAction("夜鹭静立观望");
+            assert(clips::same(t.active,heronIdle));
+            assert(std::abs(t.loc.z-t.groundZ-.0628f*species[1].scale)<.0001f);
+            step(now+=9900);assert(c.preview.state==Preview::Playing);
+            step(now+=110);assert(c.preview.state==Preview::Held);
+        } else if(k==2) {
+            assert(c.thrush.playing && c.thrush.test && c.thrush.voice==Voice::Blackbird);
+            assert(duration(Voice::Blackbird)==4900 && t.active.ms==4900);
+            step(now+=4800);assert(c.thrush.playing);
+            step(now+=100);assert(!c.thrush.playing && c.preview.state==Preview::Held);
+            press("试听乌鸫警戒声");step(++now);drain();
+            assert(!previewEntity.valid() && t.deleteCalls==t.spawn);
+            assert(c.thrush.playing && c.thrush.test && c.thrush.voice==Voice::Alarm);
+            step(now+=1600);assert(c.thrush.playing);
+            press("乌鸫快走急停");step(++now);step(++now);step(++now);
+            assert(!c.thrush.playing && clips::same(t.active,groundWalk));
+            const V start=c.preview.at;
+            assert(std::abs(start.z-t.groundZ-.0807f)<.0001f);
+            auto travel=[&](U ms) {step(now=c.preview.since+ms);return dist(t.loc,start);};
+            assert(travel(150)<.0001f);
+            t.animTime=.06f;assert(std::abs(travel(370)-walkDistance(300))<.0001f);
+            t.animTime=0;
+            assert(travel(600)>.12f && dist(t.loc,start)<.24f);
+            assert(std::abs(travel(940)-.300f)<.001f);
+            const V pause1=t.loc;
+            travel(1900);assert(dist(t.loc,pause1)<.00001f);
+            assert(travel(2300)>.4f && dist(t.loc,start)<.55f);
+            assert(std::abs(travel(2800)-.654f)<.001f);
+            const V pause2=t.loc;
+            travel(3800);assert(dist(t.loc,pause2)<.00001f);
+            assert(travel(4200)>.72f && dist(t.loc,start)<.84f);
+            assert(std::abs(travel(4650)-.900f)<.001f);
+            const V finish=t.loc;
+            travel(5000);assert(dist(t.loc,finish)<.00001f && c.preview.state==Preview::Held);
+            assert(dist(c.preview.at,finish)<.00001f);
+            assert(reg.notify_int(row("观察角度").handle,1));
+            step(++now);assert(dist(t.loc,finish)<.00001f);
+            assert(reg.notify_int(row("观察角度").handle,0));
+            WalkSurface slope{};
+            t.slope=.1f;
+            const V from={0,0,start.z};
+            assert(slope.probe(from,0) && std::abs(slope.at(from,0,1700).z-start.z-.030f)<.0001f);
+            t.slope=.5f;assert(!slope.probe(from,0));t.slope=0;
+            changeAction("乌鸫拔出并吞下蚯蚓");step(++now);
+            assert(clips::same(t.active,wormPull) && t.prop && t.propHash==earthworm && !t.fishVisible);
+            assert(dist(t.loc,finish)<.00001f && dist(t.loc,c.preview.at)<.00001f);
+            t.animTime=57.f/144.f;step(now+=1010);
+            assert(t.fishVisible && std::abs(t.fish.z-t.groundZ-.00419f)<.0001f);
+            for(float yaw:previewMenu::angles) {
+                const Site anchor{t.loc,{-std::sin(yaw),std::cos(yaw),0}};
+                const auto f67=anchor.point(-.00729421f*1.5f,.08579428f*1.5f,.00782033f*1.5f);
+                const auto baked=Controller::BillContact::measure(t.kf,anchor,67.f);
+                assert(dist(baked.grip,f67)<.00002f);
+                t.robinPose=t.bones=true;t.robinFrame=anchor;
+                // Even when the script is two frames behind, use the live head.
+                const auto live=Controller::BillContact::measure(t.kf,anchor,65.f);
+                assert(std::string_view(live.method)=="bill" && dist(live.grip,f67)<.00002f);
+                t.robinPose=t.bones=false;
+            }
+            puts("PASS blackbird bill contact at 5 headings, corrected lateral axis and delayed animation clock");
+            t.animTime=0;step(now+=90);
+            assert(t.fishVisible && c.wormShown && t.fishScale>1.49f && dist(t.loc,t.fish)<.3f);
+            step(now+=740);assert(t.prop && t.fishScale<1.f);
+            step(now+=160);assert(!t.prop && !c.wormShown && t.deletes==1);
+            t.directFish=true;
+            changeAction("乌鸫拔出并吞下蚯蚓");step(++now);
+            step(now+=1150);assert(t.prop && c.wormShown && t.fishVisible);
+        } else if(k==3) {
+            assert(clips::same(t.active,species[3].display));
+            const auto before=t.jointReads;
+            t.bones=true;
+            for(auto ms:{100u,280u,330u,1000u,1699u,1700u,1800u}) step(now=c.preview.since+ms);
+            assert(c.preview.poseSamples==3 && t.jointReads==before+21 && !t.radiusScans);
+            t.bones=false;
+            puts("PASS three bounded pose samples, no area queries");
+            changeAction("夜鹰张嘴鸣叫");
+            assert(!c.preview.poseSamples);
+            assert(clips::same(t.active,nightCall) && c.song.playing);
+            puts("PASS Wing Lift to Night Call waits for retirement and creates a new preview");
+            {
+                const auto deleted=t.deleteCalls,releases=t.releases;
+                t.delayedStop=true;
+                press("夜鹰闭眼睡觉");step(++now);
+                press(previewMenu::displays[selectedSpecies.load()]);step(now+=80);
+                press("夜鹰闭眼睡觉");step(now+=100);
+                step(now+=1050);
+                assert(c.cleanup.blocked && !c.cleanup.next && !previewEntity.valid() && t.playing);
+                assert(t.releases==releases && t.deleteCalls==deleted && c.jobs.empty());
+                t.delayedStop=false;
+            }
+            press("夜鹰闭眼睡觉");step(++now);drain();step(++now);step(++now);step(++now);
+            assert(t.skin==NightjarOutfit::asleep && clips::same(t.active,daySleep));
+            assert(std::abs(t.loc.z-t.groundZ-.0538f*species[3].scale)<.0001f);
+            changeAction("夜鹰张嘴鸣叫");
+            assert(t.skin==NightjarOutfit::awake && clips::same(t.active,nightCall));
+            assert(c.song.playing && c.song.test && t.outfitRequests==t.outfitReleases);
+        }
+        assert(reg.notify_int(rows[0].handle,0));step(++now);
+        drain();assert(!c.song.playing && !c.thrush.playing && !previewEntity.valid() && t.deleteCalls==t.spawn && t.requests==t.releases);
+        if(k==2) {
+            assert(!t.prop && !c.wormShown && t.deletes==2 && t.modelReleases==t.modelRequests);
+            puts("PASS blackbird three runs, two full stops, ground fit, song, alarm, worm grip and swallow");
+        }
+    }
+    for(U k=0;k<speciesCount;++k) {
+        t=Test{};c={};t.list.count=1;t.ground=true;t.water=false;
+        assert(reg.notify_int(rows[0].handle,k) && reg.notify_int(row("生成方式").handle,1));
+        step(++now);press("在眼前生成");step(++now);step(++now);step(++now);
+        if(k==3) step(++now);
+        assert(c.preview.fixed && c.preview.state==Preview::Held && t.frozen && t.spawn==1);
+        assert(clips::same(t.active,k==2?groundWalk:rest));
+        const V locked=t.loc;
+        assert(t.blockedEvents && t.collisionOff && c.flock.empty() && c.flight.birds.empty());
+        t.hour=18;step(now+=65000);
+        assert(t.starts==1 && !c.song.playing && !c.thrush.playing && !t.fishRequests && !t.exits);
+        if(k==0) {
+            assert(reg.invoke_toggle(row("更多通用动作").handle,true) && panel.refresh(c));
+            press("播放所选动作一次");
+        } else if(k==2) press("乌鸫快走急停");
+        else changeAction(k==1?"夜鹭静立观望":"夜鹰张嘴鸣叫");
+        step(++now);drain();step(++now);step(++now);step(now+=1050);
+        assert(t.oneShot && t.spawn==2 && t.starts==2 && c.preview.state==Preview::Playing && dist(t.loc,locked)<.0001f);
+        step(now+=t.active.ms+100);
+        assert(c.preview.state==Preview::Held && dist(t.loc,locked)<.0001f && !c.song.playing);
+        assert(reg.notify_int(row("生成方式").handle,0));step(++now);drain();
+        assert(!previewEntity.valid() && t.deleteCalls==t.spawn && t.requests==t.releases);
+        if(!k) {assert(reg.invoke_toggle(row("更多通用动作").handle,false));step(++now);}
+    }
+    puts("PASS Hold Still on all four species, stationary playback, safe first action and clean return to Natural");
+    for(U k=0;k<speciesCount;++k) {
+        t=Test{};c={};t.list.count=1;t.water=false;
+        if(k) {t.playerAt=wildSites::locations(k,wildSites::Role::Roost).front().at;t.playerAt.x-=25;}
+        assert(reg.notify_int(rows[0].handle,k) && reg.notify_int(row("生成方式").handle,1));
+        step(++now);press(k?"在附近栖息地生成":"在水边栖枝生成翠鸟");step(++now);
+        assert(c.jobs.size()==1 && c.jobs.front().previewTicket==c.preview.ticket);
+        step(++now);step(++now);
+        if(k==3) step(++now);
+        assert(t.spawn==1 && c.preview.fixed && t.frozen && c.preview.state==Preview::Held);
+        assert(dist(t.loc,t.spawnAt)<.0001f && c.flight.birds.empty() && c.flock.empty());
+        assert(reg.notify_int(row("生成方式").handle,0));step(++now);drain();
+        assert(!previewEntity.valid() && t.deleteCalls==1 && t.releases==t.requests);
+    }
+    puts("PASS Hold Still at real habitat sites and kingfisher perch");
+    {
+        t=Test{};c={};t.list.count=1;t.ground=true;t.water=false;t.outfitPending=true;
+        press(previewMenu::displays[selectedSpecies.load()]);step(++now);step(++now);step(now+=50);
+        assert(!t.starts && c.preview.state==Preview::Loading && t.outfitRequests==1);
+        t.outfitPending=false;step(now+=16);
+        assert(!t.starts && c.preview.outfit.applied);
+        step(now+=16);step(now+=16);
+        assert(t.starts==1 && c.preview.state==Preview::Playing);
+        press("夜鹰张嘴鸣叫");step(++now);
+        press("夜鹰闭眼睡觉");step(now+=80);
+        press("夜鹰张嘴鸣叫");step(now+=70);
+        assert(c.cleanup.busy && c.jobs.empty());
+        step(now+=16);
+        assert(c.preview.state==Preview::Queued && c.jobs.size()==1);
+        press("夜鹰闭眼睡觉");step(now+=16);
+        drain();step(now+=16);step(now+=16);step(now+=16);
+        assert(c.jobs.empty() && t.spawn==3 && t.deleteCalls==2 && t.starts==2 && clips::same(t.active,daySleep));
+        press("清除所有测试鸟");step(++now);drain();
+        assert(t.requests==t.releases && t.spawn==t.deleteCalls && !previewEntity.valid());
+        puts("PASS stalled stop, pending skin, rapid preview clicks and latest action while queued");
+    }
+    {
+        t=Test{};c={};t.list.count=1;t.ground=true;t.groundZ=0;t.water=false;t.perch=false;
+        assert(reg.notify_int(rows[0].handle,3));step(++now);
+        press("在眼前生成");step(++now);step(++now);step(++now);
+        assert(c.flock.size()==1 && clips::same(t.active,daySleep) && !previewEntity.valid());
+        const V home=t.loc;
+        c.dice.seed(7);t.hour=18;
+        U flights=0;
+        bool previous=false;
+        for(U frame=0;frame<2400;++frame) {
+            step(now+=33);
+            auto& b=c.flock.front();
+            if(b.flight.active && !previous) ++flights;
+            previous=b.flight.active;
+            assert(b.anchored && (!b.flight.active || !c.song.playing));
+        }
+        assert(t.beats && t.glide && flights>=2 && t.lateral>3.f && c.song.count>=2);
+        t.hour=6;
+        for(U frame=0;frame<250;++frame) step(now+=33);
+        assert(clips::same(t.active,daySleep) && t.skin==NightjarOutfit::asleep && !c.song.playing);
+        assert(dist(home,t.loc)<.001f);
+        t.playerAt=t.loc;t.playerAt.x-=2.2f;step(++now);assert(c.flock.front().anchored);
+        t.playerAt.x+=.8f;step(++now);assert(!c.flock.front().anchored && t.exits==1);
+        press("清除所有测试鸟");step(++now);drain();
+        assert(c.flock.empty() && t.requests==t.releases);
+        puts("PASS natural camera spawn, dusk call / silent hunting flights / dawn sleep / close flush");
+    }
+    for(U k=1;k<speciesCount;++k) {
+        using Role=wildSites::Role;
+        t=Test{};c={};c.dice.seed(77);t.list.count=1;t.water=k==1;t.hour=k==1?22:12;
+        auto atlas=wildSites::locations(k,k==3?Role::Ground:wildSites::routine(k,t.hour));
+        t.playerAt=atlas[atlas.size()/2].at;t.playerAt.x-=38;t.listener=t.playerAt;
+        t.pond=k==1?+[](V v,float& z){z=v.z-2;return true;}:nullptr;
+        assert(reg.notify_int(rows[0].handle,k));step(++now);
+        press("在附近栖息地生成");step(++now);
+        assert(t.spawn==1 && c.jobs.front().kind==k && c.jobs.front().anchored);
+        if(k==2) {t.ground=true;t.groundZ=t.spawnAt.z-.0538f*species[2].scale;}
+        t.loc=t.spawnAt;step(++now);step(++now);
+        assert(c.flock.size()==1 && !c.flock.front().wild);
+        auto& b=c.flock.front();
+        assert(b.anchored && !b.flight.active);
+        if(k==1) {
+            assert(b.role==Role::Shallows && clips::same(b.motion,heronIdle));
+            // Sample independent decisions at a known wet site, including the cooldown.
+            U strikes=0,stands=0;
+            b.moveAfter=~0u;
+            for(U i=0;i<55;++i) {
+                if(b.turnLength) step(now+=1500);
+                assert(b.started);
+                if(b.motion.dict==species[1].display.dict) ++strikes;else ++stands;
+                step(now+=b.motion.ms);step(++now);
+            }
+            assert(strikes && stands>strikes*3 && b.anchored);
+            t.playerAt=b.at;t.playerAt.x-=35;
+            t.hour=12;Controller::interrupt(b);b.role=Role::Roost;
+            for(U i=0;i<16;++i) {
+                step(++now);if(b.turnLength) step(now+=1500);
+                assert(clips::same(b.motion,heronIdle));step(now+=heronIdle.ms);
+            }
+            puts("PASS night heron watches, strikes intermittently only in shallows, rests by day");
+        }
+        if(k==2) {
+            t.playerAt=b.at;t.playerAt.x-=40;
+            assert(clips::same(b.motion,groundWalk));
+            step(now+=groundWalk.ms);
+            assert(std::abs(dist(t.loc,t.spawnAt)-.900f)<.002f);
+            b.moveAfter=~0u;
+            U walks=1,pulls=0,rests=0;
+            for(U i=0;i<35;++i) {
+                step(++now);
+                if(b.turnLength) step(now+=1200);
+                assert(b.started && b.anchored && !b.flight.active);
+                if(b.motion.dict==wormPull.dict) {
+                    ++pulls;step(now+=1200);assert(t.prop && c.wormShown);step(now+=wormPull.ms-1200);
+                } else {
+                    if(b.motion.dict==groundWalk.dict) ++walks;else {assert(clips::same(b.motion,clips::Idle[0]));++rests;}
+                    step(now+=b.motion.ms);
+                }
+            }
+            assert(pulls && walks>pulls && rests && b.anchored && now-b.born>35000 && !c.thrush.count);
+            b.role=Role::Roost;t.hour=7;
+            for(int i=0;i<12 && !c.thrush.playing;++i) {step(++now);if(!c.thrush.playing) step(now+=rest.ms);}
+            assert(c.thrush.playing && !c.thrush.test && c.thrush.voice==Voice::Blackbird);
+            t.hour=22;step(++now);
+            assert(!c.thrush.playing && clips::same(b.motion,rest));
+            t.flee=true;step(++now);
+            assert(!b.anchored && c.thrush.playing && c.thrush.voice==Voice::Alarm);
+            step(now+=1700);assert(!c.thrush.playing);
+            assert(mixBlackbird({0,90,0},{},0).left>.1f && !mixBlackbird({0,125,0},{},0).right);
+            puts("PASS varied foraging beyond 35 s, perch song, night rest, alarm, 125 m cutoff");
+        }
+        if(k==3) {
+            step(++now);assert(clips::same(t.active,daySleep) && t.skin==NightjarOutfit::asleep);
+            step(now+=80000);assert(b.anchored && !c.song.playing && clips::same(t.active,daySleep));
+            t.hour=18;step(++now);step(++now);
+            assert(t.skin==NightjarOutfit::awake && !clips::same(t.active,daySleep));
+            assert(c.song.delay>=6000 && c.song.delay<=12000 && c.song.repeats>0);
+            step(now+=13000);step(++now);
+            assert(c.song.playing && !c.song.test && clips::same(t.active,nightCall));
+            t.hour=6;step(++now);step(++now);
+            assert(!c.song.playing && clips::same(t.active,daySleep));
+            assert(t.outfitRequests==t.outfitReleases);
+            t.hour=23;step(++now);assert(c.song.delay>=21000 && !c.song.repeats);
+            puts("PASS nightjar day sleep, eyes, dusk calls, longer night pauses and dawn silence");
+        }
+        assert(!c.locator.tracking && !c.census[k][0] && row("上次查找（120 米）").info_text=="未查找");
+        const auto queries=t.pedLists;
+        press("查找一次（120 米）");step(++now);
+        assert(c.findRequests==1 && c.locator.kind==k && c.locator.target==t.kf && c.census[k][0] && t.pedLists==queries);
+        assert(reg.notify_int(rows[0].handle,0));step(++now);
+        assert(c.flock.size()==1 && !t.deleteCalls && !c.locator.tracking);
+        assert(reg.notify_int(rows[0].handle,k));step(++now);
+        press("清除所有测试鸟");step(++now);drain();
+        assert(c.flock.empty() && t.deleteCalls==1 && t.requests==t.releases);
+        if(k==2) assert(!t.prop && !c.wormShown);
+
+        t=Test{};c={};t.list.count=1;t.ground=true;t.holdSpawn=true;
+        press(previewMenu::displays[selectedSpecies.load()]);step(++now);
+        assert(c.jobs.size()==1 && reg.notify_int(rows[0].handle,0));
+        step(++now);t.holdSpawn=false;step(++now);
+        assert(!previewEntity.valid() && t.deleteCalls==1 && c.jobs.empty() && !t.starts);
+    }
+    t=Test{};c={};t.list.count=1;t.ground=true;t.water=false;
+    {
+        t.mixed=true;
+        c.flight.remember({10,20},true);
+        c.flight.remember({14,24},true,true);
+        c.flight.remember({5,15},false);
+        for(U k=1;k<speciesCount;++k) {
+            c.flock.push_back({{10+k,20+k},k,now,false,false});
+            c.flock.push_back({{14+k,24+k},k,now,true,false});
+        }
+        c.enqueue({}, {0,1,0},now,false,false,false,nullptr,{},2);
+        c.enqueue({}, {0,1,0},now,false,true,false,nullptr,{},3);
+        c.locator.start({12,22},now,2);
+        bool switched=false;
+        U cmd=CallPreview,clicks=0,perched=0;
+        c.testTick(++now,true,switched,cmd,clicks,perched);
+        assert(!cmd && c.cleanup.next==CallPreview && t.deleteCalls==4 && t.removed==(15u<<10));
+        assert(!c.locator.tracking && !t.pedLists && !t.radiusScans);
+        assert(c.flock.size()==3 && std::all_of(c.flock.begin(),c.flock.end(),[](const auto& b){return b.wild;}));
+        assert(c.flight.birds.size()==2 && c.flight.wild({14,24}) && !c.flight.owns({5,15}));
+        wildEnabled.store(true);t.modelReady=false;c.spawnTick(++now,t.player,0);
+        assert(c.jobs.size()==1 && c.jobs.front().wild && !t.spawn);
+        c.testTick(++now,true,switched,cmd,clicks,perched);
+        assert(cmd==CallPreview && !c.cleanup.busy);
+        wildEnabled.store(false);c.spawnTick(++now,t.player,0);
+        assert(c.jobs.empty() && t.modelReleases==t.modelRequests);
+        puts("PASS global cleanup of four species preserves native and wild entities and wild tasks, zero search");
+    }
+    t=Test{};c={};t.list.count=1;t.ground=true;t.water=false;
+    {
+        assert(reg.notify_int(rows[0].handle,0) && panel.refresh(c));
+        t.holdSpawn=true;press("在眼前生成");step(++now);
+        assert(t.spawn==1 && c.jobs.front().task.active && !c.jobs.front().kind);
+        assert(reg.notify_int(rows[0].handle,3) && panel.refresh(c));
+        press("夜鹰闭眼睡觉");press("夜鹰张嘴鸣叫");press("夜鹰展翅");step(++now);
+        assert(c.cleanup.busy && c.cleanup.next==WingPreview && t.spawn==1 && !t.starts);
+        t.holdSpawn=false;step(++now);
+        assert(!t.starts && t.deleteCalls==1 && c.jobs.empty() && !t.reveals);
+        drain();step(now+=16);step(now+=16);step(now+=16);
+        assert(t.spawn==2 && t.starts==1 && clips::same(t.active,species[3].display));
+        changeAction("夜鹰张嘴鸣叫");
+        assert(t.spawn==3 && t.starts==2 && clips::same(t.active,nightCall) && c.song.playing);
+        changeAction("夜鹰张嘴鸣叫");
+        assert(t.spawn==4 && t.starts==3 && clips::same(t.active,nightCall) && c.song.count==2);
+        press("清除所有测试鸟");step(++now);drain();
+        assert(t.spawn==t.deleteCalls && t.requests==t.releases && !c.song.playing);
+        puts("PASS cancelled active kingfisher spawn, same-tick last choice, wings to call, repeat call with fresh bird");
+    }
+    t=Test{};c={};t.list.count=1;t.ground=true;t.water=false;
+    // DELETE_PED can clear its argument before DOES_ENTITY_EXIST stops
+    // returning true. A stale reveal at 200 ms must not touch that handle.
+    selectedSpecies.store(2);
+    c.tick(++now,t.player,true,PullPreview);
+    c.tick(now+=16,t.player,true,0);
+    c.tick(now+=16,t.player,true,0);
+    assert(c.preview.state==Preview::Playing && !c.checks.empty());
+    t.visible=false;t.alpha=0;t.denyDelete=true;
+    c.tick(now+=204,t.player,true,WalkPreview);
+    for(U i=0;i<4;++i) c.tick(now+=50,t.player,true,0);
+    assert(t.deleteCalls==1 && !t.released && !t.visible && c.checks.empty() && !previewEntity.valid());
+    c.tick(now+=1100,t.player,true,0);
+    assert(!t.visible && !t.released && t.requests==t.releases+1 && c.cleanup.blocked && t.spawn==1);
+    t.removed|=1u<<3;
+    c.tick(now+=100,t.player,true,0);
+    assert(t.requests==t.releases && !c.cleanup.busy && t.spawn==1 && t.deleteCalls==1);
+    selectedSpecies.store(0);
+    puts("PASS no second release or delayed reveal of a deleted preview");
+    t=Test{};c={};t.list.count=1;t.ground=true;t.water=false;
+    FieldCheck check;check.enabled=true;
+    heronPools.verified=std::size(HeronPools::targets);
+    for(U i=0;i<2400 && check.enabled;++i) {
+        now+=20;
+        const U cmd=check.tick(c,now,true,0);
+        c.tick(now,t.player,true,cmd);
+    }
+    drain();assert(!check.enabled && check.passed==std::size(check.cases) && !previewEntity.valid() && !t.prop);
+    puts("PASS opt-in field check, eight actions, no residual preview or prey");
+    t=Test{};c={};t.list.count=1;t.hour=22;
+    t.playerAt=wildSites::nightjarHawking[0].at;t.playerAt.y-=150;t.listener=t.playerAt;
+    wildEnabled.store(true);heronPools.verified=1;
+    c.armSong(now,1);step(now+=6100);
+    assert(c.song.playing && !c.song.source.valid() && dist(t.playerAt,c.song.at)>95.f);
+    step(now+=nightCall.ms+100);assert(!c.song.playing && c.song.count==1);
+    assert(mixNightjar({0,180,0},{},0).left>.10f && !mixNightjar({0,250,0},{},0).right);
+    assert(mixNightjar({120,0,0},{},0).right>mixNightjar({120,0,0},{},0).left);
+    puts("PASS distant nightjar at real atlas site, stereo and 250 m cutoff");
+    // Drive the real candidate selector in daytime at a known blackbird site.
+    t=Test{};c={};t.list.count=1;t.water=false;t.hour=12;
+    t.playerAt={-4008,-3496,2.29f};c.dice.seed(11);
+    c.lastDraw[1]=c.lastDraw[3]=now;
+    heronPools.verified=std::size(HeronPools::targets);
+    wildEnabled.store(true);
+    for(U i=0;i<30 && !t.spawn;++i) step(now+=6001);
+    assert(t.spawn==1 && c.jobs.front().wild && c.jobs.front().kind==2);
+    t.loc=t.spawnAt;step(++now);step(++now);
+    assert(c.flock.size()==1 && c.flock.front().wild && t.currentBird==species[2].hash);
+    assert(reg.notify_int(rows[0].handle,2));step(++now);
+    press("清除所有测试鸟");step(++now);drain();
+    assert(c.flock.size()==1 && !t.deleteCalls);
+    t.playerAt={};step(++now);
+    assert(c.flock.empty() && t.deleteCalls==1 && t.requests==t.releases);
+    assert(reg.notify_int(rows[0].handle,0));
+    wildEnabled.store(false);heronPools.verified=0;
+    puts("PASS daytime habitat draw, manual clear preserves wild, range cleanup");
+    puts("PASS habitat, locate, all-species cleanup and in-flight preview cancellation");
+    puts("PASS three species: switch, private preview, named actions and cleanup");
     puts("PASS all 84 preview clips, 2 m pin, one-shot replay, AI isolation, remove and async cancellation");
+    {
+        t=Test{};c={};t.list.count=1;t.ground=true;t.water=false;
+        t.modelReady=false;
+        for(U i=0;i<100;++i) c.spawnTick(++now,t.player,100000);
+        assert(c.jobs.size()==16 && !t.spawn && t.modelRequests==1);
+        c.tick(++now,t.player,true,ClearBirds);
+        assert(c.jobs.empty() && t.modelRequests==t.modelReleases && !t.spawn);
+        t.loc.y=166;
+        c.flight.remember(t.kf,true);
+        c.flight.update(now+=200,t.player,{}, {},c.whistle);
+        assert(t.released==1 && c.flight.birds.empty() && !t.deleteCalls);
+        c.flight.remember(t.kf,false);
+        c.flight.update(now+=200,t.player,{}, {},c.whistle);
+        assert(t.released==1 && c.flight.birds.empty());
+        t.currentBird=species[2].hash;
+        t.loc={0,132,0};
+        c.selected=2;
+        for(U i=0;i<6;++i) c.flock.push_back({t.kf,2,now,false,false});
+        c.flockTick(now+=200,t.player,true,ViewSpawn|FindSpecies);
+        assert(c.jobs.empty() && !c.locator.tracking && c.flock.size()==6);
+        c.flock.clear();
+        c.flock.push_back({t.kf,2,now,true,false});
+        t.dead=true;c.flockTick(now+=200,t.player,true,0);
+        assert(t.released==2 && c.flock.empty() && !t.deleteCalls);
+        puts("PASS bounded burst, 120-145 m resident slots, dead and distant ownership released, native birds untouched");
+    }
+    for(U failure=0;failure<3;++failure) {
+        t=Test{};c={};t.list.count=1;t.ground=true;t.water=false;
+        selectedSpecies.store(3);
+        t.loaded=failure!=0;
+        c.tick(++now,t.player,true,CallPreview);
+        for(int i=0;i<3;++i) c.tick(now+=16,t.player,true,0);
+        if(failure==2) c.tick(now+=16,t.player,true,0);
+        t.playing=false;
+        c.tick(now+=failure==0?6100:1600,t.player,true,0);
+        assert(c.preview.state==Preview::Failed && previewEntity.valid());
+        const std::string reason=c.preview.info;
+        for(int i=0;i<10;++i) c.tick(now+=50,t.player,true,0);
+        assert(c.preview.state==Preview::Empty && !previewEntity.valid() && !c.cleanup.busy);
+        assert(t.modelReleases==t.modelRequests && t.requests==t.releases && t.outfitReleases==t.outfitRequests);
+        assert(t.deleteCalls==1 && !t.released && reason==c.preview.info && !c.song.playing);
+    }
+    selectedSpecies.store(0);
+    puts("PASS failed load, start and interrupted preview retire automatically and keep the reason");
     t=Test{};c={};t.dying=true;t.water=false;
     c.flight.remember(t.kf,true);
     step(++now);step(++now);
     assert(t.starts==1 && clips::same(t.active,clips::Death[0]) && !t.moves);
     t.dead=true;step(now+=120);
-    assert(t.starts==1 && c.flight.birds.empty());
+    assert(t.starts==1 && c.flight.birds.empty() && t.released==1 && !t.deleteCalls);
     puts("PASS dying pose once, no steering or control over dead birds");
-    panel.detach(api);assert(reg.submenu_count()==0 && !reg.invoke_action(rows[1].handle));
+    panel.detach(api);assert(reg.submenu_count()==0 && !reg.invoke_action(refreshBirds.handle));
     t=Test{};
     puts("PASS VISE menu registry, rollback, rapid clicks, concurrent hunts, model loading, retry, refusal, timeout, call, log, hunt, stop and unload");
 }
@@ -910,9 +1481,130 @@ static void testFeeding() {
     }
     puts("PASS strike timing, side change, rebound, head-first gulps and continuous tail at 1x/10x");
 }
+static void testBirdRoutes() {
+    using namespace kf;
+    for(U scenario=0;scenario<6;++scenario) {
+        Controller::BirdTransit flight;
+        t=Test{};t.ground=true;t.groundZ=0;t.water=false;t.perch=false;t.loc={0,6,.078f};
+        bool hunt=scenario!=1;
+        U k=hunt?3:2;t.currentBird=species[k].hash;
+        const V start=t.loc;
+        auto end=start;
+        if(scenario==1) end.y+=8;
+        if(scenario==2) end.x+=13;
+        t.blocked=scenario==3;
+        U now=0xffffff00u;
+        assert(flight.begin(t.kf,k,start,end,0,1.2f,now,2,hunt));
+        for(U i=0;i<420 && flight.active;++i) {
+            auto prev=t.loc;
+            if(i==38) {t.flee=scenario==4;if(scenario==5) now+=2500;}
+            const U probes=t.rays;
+            bool active=flight.tick(t.kf,now+=33);
+            assert(active==flight.active && t.rays-probes<=4 && dist(t.loc,prev)<.55f);
+        }
+        assert(!flight.active && t.releases==3 && t.requests==3);
+        if(scenario<3) {
+            assert(flight.landed && !flight.released && dist(t.loc,end)<.0001f && t.beats && t.glide==hunt);
+            if(hunt) assert(t.lateral>3.f);
+        } else if(scenario==3) assert(!flight.landed && !flight.released && !t.moves);
+        else assert(flight.released && !flight.landed && t.moves);
+    }
+    t=Test{};
+    puts("PASS banked nightjar pursuit, glide, landing, relocation, blocked lane, interruption and timer wrap");
+}
+static void testFishingHours() {
+    using namespace kf;
+    shore::sites=perchFixture;
+    Controller c;
+    auto tick=[&](U now,U cmd=0){c.tick(now,t.player,true,cmd);};
+    for(U h:{0,5,6,17,18,23}) {
+        c={};t=Test{};t.hour=h;
+        tick(1000);tick(1020);tick(1040);
+        assert((t.fishRequests>0)==(h>=6 && h<18));
+    }
+    puts("PASS idle hunt boundaries");
+    c={};t=Test{};t.hour=18;t.list.count=1;
+    tick(1000,TestHunt);
+    for(U now=1016;now<35000 && !c.staying;now+=16) tick(now);
+    assert(c.debug && c.meals && c.staying && !t.prop);
+    puts("PASS nighttime test");
+    for(bool direct:{true,false}) {
+        c={};t=Test{};t.hour=5;t.list.count=1;
+        tick(1000,SpawnPerched);
+        U now=1016;
+        for(;now<59000;now+=16) tick(now);
+        assert(c.staying && c.automatic && !t.fishRequests && !t.exits && !c.flight.wild(t.kf) &&
+            c.flight.owns(t.kf) && c.watch.roost && c.flight.birds.front().forager);
+        t.hour=6;tick(now); now+=16;
+        assert(c.watch.wait>=7000 && !c.watch.roost);
+        c.watch.shortLane=direct;
+        bool flutter=false,plunge=false;
+        t.hour=17;
+        for(;now<100000 && !c.meals;now+=16) {
+            tick(now);
+            if(c.caught) t.hour=18;
+            flutter|=clips::same(t.active,clips::Flutter[0]);
+            plunge|=clips::same(t.active,clips::Flap[2]);
+        }
+        assert(c.meals==1 && c.staying && c.successes==1 && !t.prop && t.hour==18 && plunge && flutter!=direct);
+        for(;now<150000;now+=16) tick(now);
+        assert(c.staying && c.watch.roost && t.fishRequests==1 && !c.flight.natural.count);
+        puts(direct?"PASS short plunge, no flutter, 18h feeding":"PASS hover, 18h feeding");
+    }
+    c={};t=Test{};t.hour=18;t.list.count=1;
+    tick(1000,SpawnPerched);
+    for(U now=1016;now<3800;now+=16) tick(now);
+    assert(c.staying && c.watch.roost && !t.pitch);
+    tick(3800,TestHunt);
+    for(U now=3816;now<38000 && !c.meals;now+=16) tick(now);
+    assert(c.debug && c.meals==1 && t.spawn==2 && t.deleteCalls==1 && !t.prop);
+    puts("PASS replace auto watcher for Test Fishing after dark");
+    c={};t=Test{};t.hour=6;t.list.count=1;
+    c.spawnTick(1000,t.player,1);c.spawnTick(1016,t.player,0);
+    for(U now=1032;now<10500 && !c.staying;now+=16) tick(now);
+    assert(c.staying && c.automatic && !c.flight.wild(t.kf) && !t.fishRequests);
+    puts("PASS free manual natural spawn seeks perch");
+    static constexpr shore::Point both[] = {perchFixture[0],{{6,9,1.8f},0x03006886,true,1,{{0,8,0}}}};
+    shore::sites=both;
+    for(bool water:{false,true}){
+        c={};t=Test{};t.hour=6;t.list.count=1;t.water=water;
+        c.flight.settle(t.kf,{0,8,0},1000,both,{0,1,0});
+        U now=1000;
+        for(;now<3800;now+=16) tick(now);
+        assert(c.staying);
+        c.watch.move=water;
+        for(;now<55000 && !(c.staying && dist(c.branch.base,both[1].at)<.1f);now+=16) tick(now);
+        assert(c.staying && dist(c.branch.base,both[1].at)<.1f && !c.successes && !t.fishRequests && !c.meals);
+        puts(water?"PASS water transfer":"PASS dry transfer");
+    }
+    shore::sites=perchFixture;t=Test{};
+}
 int main() {
     using namespace kf;
     vise_host_api_v1 api{};api.invoke_native=fake;api.log=quiet;game::host=&api;
+    {
+        Plumage p;
+        p.subscribed=true;
+        p.observe(R"([vise-textures] served the keys of data\ttdb\props\ttdb_props_1_3.ttpf)");
+        p.observe(R"([vise-textures] swapped the chunk table of data\ttdb\peds\ttdb_peds_2_3.ttpf)");
+        assert(p.source==Plumage::Unknown && !p.indexed);
+        p.observe(R"([vise-textures] served the keys of data\ttdb\peds\ttdb_peds_2_3.ttpf)");
+        assert(p.source==Plumage::Serving && !p.replied);
+        Plumage::receive(&p,{},game::view("\"FfF\""));
+        assert(!p.replied);
+        Plumage::receive(&p,{},game::view("\"1C7\""));
+        assert(p.replied && !strcmp(p.describe(2),"已加载 3/3") && !strcmp(p.describe(3),"加载中 0/3"));
+        p.observe("[vise-textures] unloaded cleanly");
+        p.observe("[vise-textures] vise-textures 0.1.0 loaded (GTA VI 1.0.2.1 / VISE)");
+        p.observe("[vise-textures] standby: no .dgtex texture files in mods/textures (nothing hooked)");
+        assert(p.source==Plumage::Offline && !p.swapped && !p.indexed);
+        assert(!strcmp(p.describe(2),"服务断开，上次加载 3/3"));
+        p.observe(R"([vise-textures] status: [data\ttdb\peds\ttdb_peds_2_3.ttpf: index served, table swapped, 48 reads])");
+        assert(p.source==Plumage::Serving);
+        Plumage::receive(&p,{},game::view("\"FFF\""));
+        for(U i=0;i<speciesCount;++i) assert(!strcmp(p.describe(i),"已加载 3/3"));
+        puts("PASS plumage pool, late attach, stale provider, per-species readback");
+    }
     api.emit_event=[](void*,vise_str_view_t name,vise_str_view_t payload,U) {
         assert(std::string_view(name.data,name.len)=="kingfisher:perches");
         mapPayload.assign(payload.data,payload.len);
@@ -926,19 +1618,116 @@ int main() {
         assert(shore::nearby(t.playerAt,500.f).empty());
         map.update(50,true,t.player);
         assert(map.choices.empty() && mapPayload.empty() && std::strcmp(shore::mapInfo,"Off")==0);
-        shore::mapMode=2;
-        map.update(100,true,t.player);
-        assert(map.choices.size()==7946 && std::abs(map.choices.front().d-587.3f)<.1f);
-        assert(std::count(mapPayload.begin(),mapPayload.end(),'[')==25);
         shore::mapMode=1;
-        map.update(200,true,t.player);
-        assert(map.choices.size()==2698 && std::abs(map.choices.front().d-726.7f)<.1f);
+        map.update(100,true,t.player);
+        assert(map.choices.size()==7946 && std::abs(shore::nearby(t.playerAt,1000).front().d-587.3f)<.1f);
         assert(std::count(mapPayload.begin(),mapPayload.end(),'[')==25);
-        map.update(300,false,t.player);assert(mapPayload=="[]");
-        shore::mapMode=0;t.playerAt={};
-        puts("PASS default Off, 24 shoreline markers beyond 500 m, elevated filter and clear");
+        struct Render {U uploads{},draws{},destroyed{};} render;
+        vise_draw_api_v1 d{};d.size=sizeof d;d.viewport_width=1920;d.viewport_height=1080;d.ctx=&render;
+        d.create_canvas=[](void*,U w,U h) {assert(w==666 && h==948);return 37u;};
+        d.update_canvas=[](void* ctx,U id,const uint8_t* image,size_t size,U stride) {
+            assert(id==37 && image && size==666*948*4 && stride==666*4);
+            ++static_cast<Render*>(ctx)->uploads;return 1;
+        };
+        d.draw_canvas=[](void* ctx,U id,float x,float y,float w,float h,float,float,float,float) {
+            assert(id==37 && x>0 && y>0 && x+w<1920 && y+h<1080);
+            ++static_cast<Render*>(ctx)->draws;return 1;
+        };
+        d.destroy_canvas=[](void* ctx,U id){assert(id==37);++static_cast<Render*>(ctx)->destroyed;};
+        d.draw_text=[](void*,float,float,vise_str_view_t s,float,float,float,float,float,int32_t){assert(s.len);};
+        d.draw_rect=[](void*,float,float,float,float,float,float,float,float,float){};
+        d.draw_line=[](void*,float,float,float,float,float,float,float,float,float){};
+        for(U k=0;k<speciesCount;++k) {
+            selectedSpecies=k;
+            map.update(200+k,true,t.player);
+            assert(map.choices.size()>=1600 && map.frame.total==map.choices.size() && map.frame.shown==map.frame.total);
+            assert(shore::pixels.size()==666*948*4 && std::count(mapPayload.begin(),mapPayload.end(),'[')==25);
+            assert(map.choices.front().key/100000==k);
+            drawLocator(nullptr,&d);drawLocator(nullptr,&d);
+            assert(render.uploads==k+1 && render.draws==2*(k+1) && !render.destroyed);
+        }
+        map.update(300,false,t.player);assert(mapPayload=="[]" && shore::pixels.empty());
+        drawLocator(nullptr,&d);assert(render.destroyed==1);
+        map.update(301,true,t.player);drawLocator(nullptr,&d);
+        assert(shore::liveCanvas==37 && render.uploads==5);
+        scriptResources=std::make_unique<ScriptResources>();
+        scriptResources->map=std::move(map);
+        reload::shutdown();
+        // Simulate a new module generation, with no final HUD callback in
+        // the previous one. Native cleanup must wait for the proper threads.
+        shore::liveCanvas=shore::uploadedRevision=0;
+        shore::mapMode.store(0);
+        ScriptResources next;
+        assert(reload::handoff(next,false,320) && mapPayload=="[]" && render.destroyed==1);
+        drawLocator(nullptr,&d);drawLocator(nullptr,&d);
+        assert(render.destroyed==2 && !shore::retiredCanvas.load() && shore::pixels.capacity()==0);
+        puts("PASS hot reload with live HUD releases its previous canvas exactly once on the next HUD callback");
+        selectedSpecies=0;shore::mapMode=0;t.playerAt={};
+        puts("PASS all four spawn atlases, native blip pagination and cleanup");
     }
     shore::sites=perchFixture;
+    {
+        wildEnabled=false;
+        U now=1000;
+        for(U scenario=0;scenario<6;++scenario) {
+            t=Test{};t.list.count=1;t.water=false;t.ground=true;
+            t.outfitPending=scenario==0;
+            t.holdSpawn=scenario==1;
+            t.directFish=scenario==2;
+            t.modelReady=scenario!=3;
+            selectedSpecies=scenario==2?2:3;
+            scriptResources=std::make_unique<ScriptResources>();
+            auto& previous=scriptResources->c;
+            previous.tick(++now,t.player,true,scenario==2?PullPreview:CallPreview);
+            for(int i=0;i<6;++i) previous.tick(now+=25,t.player,true,0);
+            if(scenario==4) previous.tick(++now,t.player,true,ClearBirds);
+            if(scenario==5) {
+                previous.tick(++now,t.player,true,ClearBirds);
+                for(int i=0;i<3;++i) previous.tick(now+=50,t.player,true,0);
+            }
+            if(!scenario) assert(t.outfitRequests==1 && !t.outfitReleases);
+            if(scenario==2) assert(t.prop && t.fishRequests==1);
+            if(scenario==5) assert(t.deleteCalls==1 && previous.cleanup.busy);
+            const auto released=t.releases,deleted=t.deleteCalls,models=t.modelReleases;
+            reload::shutdown();
+            assert(!scriptResources && t.releases==released && t.deleteCalls==deleted && t.modelReleases==models);
+            previewEntity={};
+            t.holdSpawn=false;t.modelReady=true;
+            ScriptResources next;
+            assert(reload::handoff(next,false,++now) && next.c.cleanup.busy);
+            for(int i=0;i<12;++i) next.c.tick(now+=50,t.player,true,0);
+            assert(next.c.jobs.empty() && !next.c.cleanup.busy && !t.prop && !previewEntity.valid());
+            assert(t.releases==t.requests && t.modelRequests==t.modelReleases && t.outfitRequests==t.outfitReleases);
+            assert(t.deleteCalls==t.spawn);
+            ScriptResources again;
+            assert(reload::handoff(again,false,now) && !again.c.cleanup.busy);
+        }
+        puts("PASS external reload during outfit, pinned or queued spawn, worm, pending stop and already-deleted test");
+        DWORD before{},after{};
+        assert(GetProcessHandleCount(GetCurrentProcess(),&before));
+        for(U cycle=0;cycle<128;++cycle) for(const auto& action:FieldCheck::cases) {
+            t=Test{};t.list.count=1;t.water=false;t.ground=true;
+            t.directFish=cycle%2!=0;
+            selectedSpecies=action.kind;
+            ScriptResources active;
+            active.c.tick(++now,t.player,true,action.command);
+            for(int i=0;i<8;++i) active.c.tick(now+=25,t.player,true,0);
+            assert(active.c.preview.state==Preview::Playing);
+            assert(reload::handoff(active,true));
+            previewEntity={};
+            ScriptResources next;
+            assert(reload::handoff(next,false,++now));
+            for(int i=0;i<8;++i) next.c.tick(now+=50,t.player,true,0);
+            assert(!t.prop && !next.c.cleanup.busy && !previewEntity.valid());
+            assert(t.modelRequests==t.modelReleases && t.outfitRequests==t.outfitReleases);
+            assert(t.spawn==1 && t.deleteCalls==1 && t.starts==1 && t.requests==t.releases);
+        }
+        assert(GetProcessHandleCount(GetCurrentProcess(),&after) && after==before);
+        selectedSpecies=0;wildEnabled=true;t=Test{};
+        puts("PASS 1024 simulated mid-action handoffs, balanced entity/model/clip/outfit references, zero net Windows handles");
+    }
+    testBirdRoutes();
+    testFishingHours();
     testFeeding();
     testDiscovery();
 #ifdef KF_MENU_TEST
@@ -1000,15 +1789,16 @@ int main() {
     assert(t.spawn==1 && c.flight.birds.front().home==highBank);
     tick(1100,TestHunt);
     for(U now=1116;now<41000 && !c.staying;now+=16) tick(now);
-    assert(c.staying && c.meals==1 && t.spawn==1 && !t.exits && dist(c.branch.base,highBank[0].at)<.01f);
+    assert(c.staying && c.meals==1 && t.spawn==2 && !t.exits && dist(c.branch.base,highBank[0].at)<.01f);
+    assert(!c.flight.natural.scanned && !c.locator.tracking && !c.locator.target.valid());
     assert(c.location.base.y>=47 && c.location.base.y<=53 && !c.location.base.z);
     const auto firstWater=c.location;
     tick(41000,TestHunt);
-    assert(c.plan.checks==1 && dist(c.location.base,firstWater.base)<.001f);
     for(U now=41016;now<49000 && c.launches<2;now+=16) tick(now);
-    assert(c.launches==2 && t.spawn==1);
+    assert(c.plan.checks==1 && dist(c.location.base,firstWater.base)<.001f);
+    assert(c.launches==2 && t.spawn==3 && t.deleteCalls==2);
     tick(49000,StopTest);
-    puts("PASS 8.9 m bank, water over 35 m away, perched bird reuse, complete return and repeat");
+    puts("PASS 8.9 m bank, water over 35 m away, new bird per test, complete return and repeat");
     c={};t=Test{};t.list.count=1;t.perch=false;
     t.playerAt=t.eye={0,6,9};
     t.pond=[](V at,float& z){z=0;return at.y>=49 && at.y<=54;};
@@ -1101,7 +1891,7 @@ int main() {
     for(U now=1000;now<9800;now+=16) tick(now);
     assert(c.automatic && c.staying && !t.fishRequests && !t.exits && c.lastGrip);
     assert(c.whistle.voice==Voice::Sing && (t.active.dict==rest.dict || t.active.dict==clips::Perch[1].dict));
-    tick(9816,Perch);
+    tick(9816,Perch);tick(9832);tick(9848);
     assert(c.debug && !c.automatic && c.perchOnly);
     c={};t=Test{};
     puts("PASS live bill fallback during four strikes, automatic ground-to-branch transfer and manual override");
@@ -1153,7 +1943,8 @@ int main() {
     assert(mixCall({0,4,0},{},0).left>mixCall({0,25,0},{},0).left);
     assert(!mixCall({0,42,0},{},0).right && !mixCall({NAN,0,0},{},0).left);
     t.water=false;t.list.count=1;tick(600);assert(!c.whistle.count);
-    t.list.count=2;t.mission=true;tick(1200);assert(!c.whistle.count);
+    t.list.count=2;t.mission=true;c.flight.remember(t.kf,false);
+    tick(1200);assert(!c.whistle.count);
     t.mission=false;t.submerged=true;tick(1800);assert(!c.whistle.count);
     t.submerged=false;t.air=false;tick(2400);
     assert(!c.whistle.caller.valid() && !c.whistle.count);
@@ -1192,7 +1983,8 @@ int main() {
     puts("PASS flight Call, perched Sing, separate recordings and timing, silent ground, water, hover and catch");
     c={};t=Test{};
     t.list.count=1;tick(1000);
-    t.list.count=2;t.water=false;tick(1600);t.water=true;
+    t.list.count=2;t.water=false;c.flight.remember(t.kf,false);
+    tick(1600);t.water=true;
     t.ground=true;tick(2200);t.ground=false;
     t.mission=true;tick(2800);t.mission=false;t.air=false;tick(3400);t.air=true;
     assert(!t.requests && !t.spawn && !t.moves);

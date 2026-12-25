@@ -16,6 +16,7 @@ $root = (Resolve-Path -LiteralPath "$PSScriptRoot\..").Path
 $vise = Join-Path $root "build\deps\VISE-0.9.5"
 $work = Join-Path $root "build\kingfisher"
 $model = Join-Path $work "model"
+$flock = Join-Path $work "flock"
 $code = Join-Path $work "registry"
 $pop = Join-Path $work "population"
 $indexer = Join-Path $work "check_vfs.exe"
@@ -34,6 +35,9 @@ Invoke-BirdBuildTool python @("-B","$PSScriptRoot/runtime/assets.py","--game",$G
     "--tool",$Vicerpf,"--names",$Names,"--sources-only")
 Invoke-BirdBuildTool python @("-B","$PSScriptRoot\model\build_model.py","--game",$Game,
     "--vicerpf",$Vicerpf,"--names",$Names,"--out",$model)
+Invoke-BirdBuildTool python @("-B","$PSScriptRoot/species/build_birds.py","--game",$Game,
+    "--vicerpf",$Vicerpf,"--names",$Names,"--out",$flock)
+Invoke-BirdBuildTool python @("-B","$PSScriptRoot/species/proportions.py","--source",$flock)
 Invoke-BirdBuildTool python @("-B","$PSScriptRoot\registration.py","--game",$Game,
     "--tool",$Vicerpf,"--model",$model,"--out",$code)
 Invoke-BirdBuildTool python @("-B","$PSScriptRoot\guide.py","--game",$Game,
@@ -44,11 +48,16 @@ Invoke-BirdBuildTool python @("-B","$PSScriptRoot\deploy.py","package","--code",
     "--pop",$pop,"--guide","$work\guide","--package",$Output)
 Invoke-BirdBuildTool python @("-B","$PSScriptRoot\verify_registration.py","--game",$Game,
     "--tool",$Vicerpf,"--loose","$Output\mods")
+Invoke-BirdBuildTool python @("-B","$PSScriptRoot\check_colors.py","--game",$Game,"--mods","$Output\mods")
 Invoke-BirdBuildTool $indexer @("$Output\mods", $Game)
 New-Item -ItemType Directory -Path "$Output\preview" -Force | Out-Null
 Copy-Item -LiteralPath "$model\crb_kingfisher_m_00.glb" -Destination "$Output\preview"
 Copy-Item -LiteralPath "$model\crb_kingfisher_f_00.glb" -Destination "$Output\preview"
 Copy-Item -Path "$model/perch-*.png" -Destination "$Output/preview"
+Copy-Item -Path "$flock/*.glb","$flock/*.png" -Destination "$Output/preview"
+foreach ($clip in (Get-Content -LiteralPath "$flock/motion-files.txt")) {
+    Copy-Item -LiteralPath "$flock/packed/stream/$clip" -Destination "$Output/mods/stream/Kingfisher/addon"
+}
 & "$PSScriptRoot/runtime/build.ps1" -Game $Game -Vicerpf $Vicerpf -Names $Names -Package $Output -Zig $Zig
 Invoke-BirdBuildTool python @("-B","$PSScriptRoot/progress_card.py","--game",$Game,
     "--tool",$Vicerpf,"--names",$Names,"--out",$Output)

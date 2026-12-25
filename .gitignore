@@ -30,6 +30,9 @@
 *.wav
 !/kingfisher/runtime/XC476785.wav
 !/kingfisher/runtime/XC758306.wav
+!/kingfisher/runtime/XC815589.wav
+!/kingfisher/runtime/XC1180530.wav
+!/kingfisher/runtime/XC1136970.wav
 __pycache__/
 *.py[cod]
 *.nb[ci]

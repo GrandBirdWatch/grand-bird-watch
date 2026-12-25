@@ -26,8 +26,7 @@ static bool watchLane(Site home,V player,U sample,Site& water,Site& exit) {
 }
 
 struct FishingPlan {
-    struct Home {const shore::Point* point;Entity parked;};
-    std::vector<Home> homes;
+    std::vector<const shore::Point*> homes;
     size_t index{};
     U probe{},checks{},waterHits{},blocked{},tries{},measured{},land{},height{},close{},offscreen{},mapped{};
     bool testing{};
@@ -88,23 +87,19 @@ void testFishing(Entity player,V p,U now) {
     for(auto choice:sites) {
         const auto* pt=choice.point;
         if(choice.d<.5f || !PerchSearch::onScreen(pt->at)) continue;
-        Entity parked{};
-        for(const auto& b:flight.birds)
-            if(b.home==pt && b.own && !b.wild && eligible(b.e)) {parked=b.e;break;}
-        if(!taken(pt->at,parked) && shore::dry(pt->at)) plan.homes.push_back({pt,parked});
+        if(!taken(pt->at) && shore::dry(pt->at)) plan.homes.push_back(pt);
     }
-    std::stable_partition(plan.homes.begin(),plan.homes.end(),[](auto h){return h.parked.valid();});
     char line[176];
     std::snprintf(line,sizeof line,"test fishing: player=%.1f,%.1f,%.1f sites=%zu usable in view=%zu water radius=50m",
                   p.x,p.y,p.z,sites.size(),plan.homes.size());
     status(line);
     if(plan.homes.empty()) {
-        feedback=sites.empty()?"No native perch within 120 m":"Aim at a free native perch";
+        feedback=sites.empty()?"120 米内没有栖枝":"请将镜头对准空闲栖枝";
         status(feedback);return;
     }
     debug=branchTest=true;
     lastCatch="None";
-    feedback="Finding water near perch";
+    feedback="正在寻找栖枝附近的水面";
     transition(Mode::Finding,now);
     searchTick(player,p,now);
 }
@@ -112,22 +107,16 @@ void searchTick(Entity player,V p,U now) {
     if(plan.testing) {
         search.step();
         const auto& home=plan.homes[plan.index];
-        const bool reuse=home.parked.valid();
-        if(search.found() && PerchSearch::onScreen(home.point->at) &&
-           !taken(home.point->at,home.parked) && (!reuse || eligible(home.parked))) {
+        if(search.found() && PerchSearch::onScreen(home->at) && !taken(home->at)) {
             branch=search.result();
             lastTestWater=location;
             branch.dir=toward(branch.base,p,branch.dir);
-            preyScale=reuse?birdScale(home.parked):debugScale.owned?10.f:1.f;
-            if(reuse) {
-                testBird=home.parked;
-                locator.start(testBird,now);
-                feedback="Fishing with perched bird";
-            } else enqueue(perchPoint(),branch.dir,now,true);
+            preyScale=debugScale.owned?10.f:1.f;
+            enqueue(perchPoint(),branch.dir,now,true);
             transition(Mode::DebugSpawn,now);
             char line[180];
-            std::snprintf(line,sizeof line,"test fishing: %s home=%.2f,%.2f,%.2f water=%.2f,%.2f,%.2f probes=%u blocked=%u",
-                reuse?"reuse":"spawn",branch.base.x,branch.base.y,branch.base.z,
+            std::snprintf(line,sizeof line,"test fishing: spawn home=%.2f,%.2f,%.2f water=%.2f,%.2f,%.2f probes=%u blocked=%u",
+                branch.base.x,branch.base.y,branch.base.z,
                 location.base.x,location.base.y,location.base.z,plan.checks,plan.blocked);
             status(line);
             return;
@@ -138,7 +127,7 @@ void searchTick(Entity player,V p,U now) {
         const auto& stats=search.stats;
         char reason[172];
         std::snprintf(reason,sizeof reason,"test fishing: rejected home=%.1f,%.1f,%.1f body=%u approach=%u waterLane=%u offscreen=%u invalid=%u changed=%d",
-                      home.point->at.x,home.point->at.y,home.point->at.z,stats.crowded,stats.routeBlocked,
+                      home->at.x,home->at.y,home->at.z,stats.crowded,stats.routeBlocked,
                       stats.waterBlocked,stats.offscreen,stats.bad,search.found());
         status(reason);
         if(stats.crowded || plan.tries>=8 || search.found()) {
@@ -149,21 +138,21 @@ void searchTick(Entity player,V p,U now) {
     // flight corridor failed. Never fall back to generated branch positions.
     for(U budget=0;budget<16 && plan.index<plan.homes.size() && now-started<6000;++budget) {
         const auto& home=plan.homes[plan.index];
-        const V at=home.point->at;
+        const V at=home->at;
         const bool inView=PerchSearch::onScreen(at);
-        if(plan.probe>=1+home.point->waterCount+testSamples || !inView) {
+        if(plan.probe>=1+home->waterCount+testSamples || !inView) {
             if(!inView) ++plan.offscreen;
             ++plan.index;plan.probe=plan.tries=0;
             continue;
         }
         const Site target{at,toward(at,p,{0,1,0})};
-        if(!testLane(*home.point,p,plan.probe++)) continue;
+        if(!testLane(*home,p,plan.probe++)) continue;
         ++plan.waterHits;++plan.tries;
-        search.indexed(launch,target,home.parked.valid()?home.parked:player,
+        search.indexed(launch,target,player,
                        landedAt && dist(at,lastPerch.base)<.01f);
         search.inView(p,hoverPoint());
         plan.testing=true;
-        feedback="Checking fishing route";
+        feedback="正在检查捕鱼路线";
         return;
     }
     if(plan.index<plan.homes.size() && now-started<6000) return;

@@ -1,14 +1,14 @@
 // Script thread only. Keep tracking birds during hunt cooldown and after landing.
 struct LowFlight {
     struct Bird {Entity e;bool own;U steer{},downSince{},retry{},stillSince{},wetSince{};V previous{};bool wild{};
-        V water{}; U born{},returnAt{},perchTry{};bool called{};
+        V water{}; U born{},returnAt{},perchTry{};bool called{},forager{};
         const shore::Point* home{};V facing{};U pose{},cursor{};Motion idle=rest;bool dying{};
     };
     bool restRequested{},deathRequested{};
     std::list<Bird> birds;
     Entity grounded{},perched{};
     V contact{},perchFacing{};
-    U last{},sweep{};
+    U last{};
     struct Natural {
         bool scanned{},readable{},unknown{};
         unsigned count{};
@@ -33,8 +33,10 @@ struct LowFlight {
             b.home=home;b.facing=facing;b.pose=b.cursor=0;b.idle=rest;return;
         }
     }
-    void settle(Entity e,V water,U now,const shore::Point* home=nullptr,V facing={}) {
-        remember(e,true,true);
+    void settle(Entity e,V water,U now,const shore::Point* home=nullptr,V facing={},bool wild=true) {
+        // A normal menu spawn can hunt, but remains owned and outside the wild census.
+        remember(e,true,wild);
+        for(auto& b:birds) if(b.e==e) b.forager=true;
         park(e,home,facing,now,water);
     }
     void takeoff(Entity e,V at,U now,Whistle& whistle) {
@@ -61,7 +63,7 @@ struct LowFlight {
         Bird* best=nullptr;
         float nearest=73.f;
         for(auto& b:birds) {
-            if(b.home || !b.wild || now-b.born<1400 || (b.perchTry!=b.born && now-b.perchTry<13000) ||
+            if(b.home || !b.forager || now-b.born<1400 || (b.perchTry!=b.born && now-b.perchTry<13000) ||
                !bird(b.e,true) || !invoke<bool>(Ent::IS_ENTITY_IN_AIR,b.e) ||
                ENTITY::IS_ENTITY_IN_WATER(b.e) || invoke<bool>(N::PED::IS_PED_FLEEING,b.e) ||
                invoke<bool>(N::PED::IS_PED_USING_ANY_SCENARIO,b.e)) continue;
@@ -81,6 +83,7 @@ struct LowFlight {
         for(unsigned i=0;i<count;++i) {
             const auto e=list[i];
             if(e==player || !isKingfisher(e) || std::find(list,list+i,e)!=list+i) continue;
+            if(dist(pos(e),p)>120.f) continue;
             remember(e,false);
             // Count live birds even while perched, fleeing or already busy.
             // The hunt eligibility filter would omit some of these.
@@ -149,7 +152,7 @@ struct LowFlight {
                 if(clips::start(e,{b.idle},b.idle.ms)) b.pose=now;
             }
             const float d=dist(b.home->at,player);
-            if(b.wild && !busy.valid() && d<nearest && d>2 && b.pose && now-b.born>500) {
+            if(b.forager && !busy.valid() && d<nearest && d>2 && b.pose && now-b.born>500) {
                 nearest=d;perched=e;contact=b.home->at;perchFacing=b.facing;
             }
         }
@@ -157,6 +160,13 @@ struct LowFlight {
             invoke<void>(Stream::REMOVE_ANIM_DICT,rest.dict);
             invoke<void>(Stream::REMOVE_ANIM_DICT,clips::Perch[1].dict);restRequested=false;
         }
+    }
+    // Return an owned ped to the engine exactly once. Do not run any tasks
+    // on a corpse, take over a player, or detach someone else's cargo.
+    static void relinquish(Entity e) {
+        if(ENTITY::IS_ENTITY_ATTACHED(e) || PED::IS_PED_A_PLAYER(e)) return;
+        alignas(16) Entity handle=e;
+        invoke<void>(Ent::SET_PED_AS_NO_LONGER_NEEDED,&handle);
     }
     // Only animate a live dying ped. Ragdolls and corpses stay under engine control.
     void injuries() {
@@ -182,25 +192,23 @@ struct LowFlight {
         rests(now,p,busy);
         if(now-last<100) return;
         last=now;
-        if(!natural.scanned || now-sweep>=750) {
-            sweep=now;
-            survey(player,p);
-        }
+        // The 120 m survey is a manual snapshot. Only advance known birds here.
         for(auto it=birds.begin();it!=birds.end();) {
             Bird& b=*it;
             const Entity e=b.e;
             if(e==busy || b.home) {b.downSince=b.stillSince=b.wetSince=0;++it;continue;}
-            if(!isKingfisher(e) || ENTITY::IS_ENTITY_DEAD(e)) {
+            if(!isKingfisher(e)) {it=birds.erase(it);continue;}
+            if(ENTITY::IS_ENTITY_DEAD(e)) {
+                if(b.own) relinquish(e);
                 it=birds.erase(it);continue;
             }
             const float range=dist(pos(e),p);
-            if(b.wild && range>155.f && !ENTITY::IS_ENTITY_ATTACHED(e)) {
-                alignas(16) Entity handle=e;
-                invoke<void>(Ent::SET_PED_AS_NO_LONGER_NEEDED,&handle);
+            if(b.own && range>155.f && !ENTITY::IS_ENTITY_ATTACHED(e)) {
+                relinquish(e);
                 it=birds.erase(it);continue;
             }
             if(range>80 && !b.wild) {
-                // Keep ownership if a debug bird leaves and later returns.
+                // Keep nearby test birds available for explicit cleanup.
                 if(b.own || range<=120.f) ++it;else it=birds.erase(it);
                 continue;
             }

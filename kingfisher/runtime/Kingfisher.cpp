@@ -9,12 +9,15 @@
 #include <anim_player.hpp>
 #include <scarlett_runtime.hpp>
 #include <list>
+#include <memory>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <algorithm>
 #include <iterator>
 #include <random>
 #include <span>
+#include <string_view>
 #include "Call.h"
 #ifdef KF_MENU_TEST
 #include <plugin_menu_registry.hpp>
@@ -38,11 +41,29 @@ using V=Vector3;
 using U=uint32_t;
 using game::invoke;
 constexpr uint64_t model=0x735D8FC33BE110F2ull, tigerShark=0x1FE8F873149DE3C7ull; // VISE add-on: gbw_kingfisher_prey
+constexpr uint64_t earthworm=0xe30cd03295958f4aull;
 constexpr uint64_t queueObject=0x5649534543524F31ull;
 struct Sample { float x,y,z,fx,fy,fz,rx,ry,rz; };
 struct Motion { U dict,clip,ms; };
 #include "flight.inc"
+#include "nightjar.inc"
+#include "blackbird.inc"
+#include "nightheron.inc"
+static_assert(nightCall.ms==duration(Voice::Nightjar));
 #include "Clips.h"
+struct Species { const char *name,*zh,*action; float scale; uint64_t hash; U key,label; Motion display; };
+constexpr Species species[]{
+    {"Common Kingfisher","普通翠鸟","Test Fishing",1.f,model,0xab3ffdffu,0x2eb683eau,hunt},
+#include "species.inc"
+};
+constexpr U speciesCount=std::size(species);
+static_assert(species[2].display.ms==duration(Voice::Blackbird) && duration(Voice::Alarm)==1700);
+static std::atomic<U> selectedSpecies{};
+static bool speciesModel(uint64_t hash) {
+    for(const auto& s:species) if(s.hash==hash) return true;
+    return false;
+}
+static std::atomic<bool> wildEnabled{true};
 static_assert(std::size(path)==415 && hunt.ms==2300);
 static_assert(LAND<hits[0] && hits[std::size(hits)-1]<=STUN && STUN<TURN &&
               TURN<SWALLOW && SWALLOW<REST && REST<std::size(meal));
@@ -83,11 +104,21 @@ struct MealTiming {
         return std::min(elapsed,playMs);
     }
 };
-enum Command : U { TestHunt=1, Report=2, Spawn=4, PreviewCall=8, StopTest=16, Locate=32, Perch=64, ToggleScale=128, PreviewSing=256, RespawnNearby=512, SpawnPerched=1024, PlayPreview=2048, ClearPreview=4096 };
+enum Command : U { TestHunt=1, Report=2, Spawn=4, PreviewCall=8, StopTest=16, Locate=32, Perch=64, ToggleScale=128, PreviewSing=256, RespawnNearby=512, SpawnPerched=1024, PlayPreview=2048, ClearPreview=4096, StrikePreview=8192, ClearBirds=16384, SiteSpawn=32768, FindSpecies=65536, ViewSpawn=131072, SleepPreview=262144, CallPreview=524288, WatchPreview=1048576, WalkPreview=2097152, PullPreview=4194304, AlarmPreview=8388608, ReloadBirds=16777216, SongPreview=33554432, WingPreview=67108864 };
 static std::atomic<U> commands{},spawnClicks{},perchClicks{};
+constexpr U animations=PlayPreview|StrikePreview|SongPreview|WingPreview|SleepPreview|CallPreview|WatchPreview|WalkPreview|PullPreview;
+constexpr U testActions=animations|PreviewCall|PreviewSing|AlarmPreview|TestHunt|Perch;
+constexpr U exclusiveActions=testActions|ClearBirds|ClearPreview|StopTest;
+static void queueCommand(U command) {
+    // UI and keyboard producers share one replaceable test slot. Keep
+    // unrelated requests (report, map, etc.) intact in the same frame.
+    U old=commands.load();
+    const U replace=command&(exclusiveActions|ViewSpawn|SiteSpawn)?exclusiveActions|ViewSpawn|SiteSpawn:0;
+    while(!commands.compare_exchange_weak(old,(old&~replace)|command)) {}
+}
 static void VISE_CALL key(void*,U vk,int32_t down,U modifiers) {
     if (down && modifiers==(VISE_KEY_MOD_CTRL|VISE_KEY_MOD_SHIFT)) {
-        if (vk=='K') commands.fetch_or(TestHunt);
+        if (vk=='K') queueCommand(TestHunt);
         if (vk=='J') commands.fetch_or(Report);
     }
 }
@@ -100,6 +131,9 @@ static float dist(V a,V b) {
 static V pos(Entity e) {return invoke<V>(Ent::GET_ENTITY_COORDS,e,false);}
 static bool exists(Entity e) {return e.valid() && ENTITY::DOES_ENTITY_EXIST(e);}
 static Entity previewEntity{};
+static bool matchesBird(Entity e,U index) {
+    return exists(e) && invoke<uint64_t>(Ent::GET_ENTITY_MODEL,e)==species[index].hash;
+}
 static bool bird(Entity e,bool spawnedHere=false) {
     return e!=previewEntity && exists(e) && invoke<uint64_t>(Ent::GET_ENTITY_MODEL,e)==model &&
         invoke<bool>(Ent::IS_ENTITY_A_PED,e) && !PED::IS_PED_A_PLAYER(e) &&
@@ -107,8 +141,8 @@ static bool bird(Entity e,bool spawnedHere=false) {
         (spawnedHere || (!invoke<bool>(Ent::IS_ENTITY_A_MISSION_ENTITY,e) &&
         invoke<U>(Ent::GET_ENTITY_POPULATION_TYPE,e)!=7)) && !invoke<bool>(N::PED::IS_PED_RAGDOLL,e);
 }
-static bool bait(Entity e) {
-    return exists(e) && invoke<uint64_t>(Ent::GET_ENTITY_MODEL,e)==tigerShark &&
+static bool bait(Entity e,uint64_t hash=tigerShark) {
+    return exists(e) && invoke<uint64_t>(Ent::GET_ENTITY_MODEL,e)==hash &&
            invoke<bool>(Ent::IS_ENTITY_AN_OBJECT,e);
 }
 static float ease(float t) {t=std::clamp(t,0.f,1.f);return t*t*(3-2*t);}
@@ -176,15 +210,27 @@ static unsigned nearby(Entity player,Entity (&out)[64],bool* readable=nullptr) {
 static void status(const char* s) {
     char msg[192]; std::snprintf(msg,sizeof msg,"Kingfisher: %s",s); logLine(msg);
 }
+// Record only transitions. The loader log may lack wall-clock times, while
+// the host's crash journal identifies a run by its PID and local time.
+static void motionStatus(const char* text,U kind,Motion m) {
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    char msg[176];
+    std::snprintf(msg,sizeof msg,"%s [%02u:%02u:%02u.%03u pid=%lu %s dict=%08X]",
+                  text,U(t.wHour),U(t.wMinute),U(t.wSecond),U(t.wMilliseconds),
+                  GetCurrentProcessId(),species[kind].name,m.dict);
+    status(msg);
+}
 #include "DebugScale.h"
 #include "HeronPools.h"
 #include "Locator.h"
+#include "NightjarOutfit.h"
 #include "Preview.h"
 
 // VISE's text_set can serve a new hash. _SET_TEXT_LABEL only changes
 // existing entries. Never replace an entire language archive for this name.
 struct DiscoveryName {
-    static constexpr U id=0x2EB683EAu; // registration.py DISCOVERY_ID
+    U index{};
     static constexpr U sparrow=0x8B81E831u;
     static constexpr uint64_t readLabel=0x5649534554584C47ull; // VISE::_GET_TEXT_LABEL
     vise_gameui_api_v1 ui{};
@@ -210,23 +256,23 @@ struct DiscoveryName {
         int n=invoke<int>(readLabel,sparrow,stock,int(sizeof stock));
         if(n<=0 && attempts<6) return;
         const bool chinese=n>0 && std::strcmp(stock,"麻雀")==0;
-        const char* name=chinese?"普通翠鸟":"Common Kingfisher";
-        auto result=ui.text_set(ui.ctx,id,name);
+        const char* name=chinese?species[index].zh:species[index].name;
+        auto result=ui.text_set(ui.ctx,species[index].label,name);
         if(result==VISE_ERR_UNAVAILABLE && attempts<15) return;
         registered=result==VISE_OK;
         stopped=true;
-        if(registered) status(chinese?"discovery name: 普通翠鸟":"discovery name: Common Kingfisher");
+        if(registered) {char text[96];std::snprintf(text,sizeof text,"discovery name: %s",name);status(text);}
         else status("discovery name unavailable; leaving existing labels intact");
     }
     void clear() {
-        if(registered) ui.text_clear(ui.ctx,id);
+        if(registered) ui.text_clear(ui.ctx,species[index].label);
         *this={};
     }
 };
-static DiscoveryName discovery;
+static DiscoveryName discovery,additionalNames[speciesCount-1];
 
 #ifndef KF_TEST
-static CallPlayer audio;
+static CallPlayer audio,nightAudio,blackbirdAudio;
 #endif
 struct Whistle {
     Entity caller{};
@@ -309,30 +355,32 @@ static float birdScale(Entity e) {
 #include "LowFlight.h"
 #include "Respawn.h"
 #include "Habitat.h"
-static Entity findBait(V origin) {
+#include "WildSites.h"
+#include "SpawnMap.h"
+static Entity findBait(V origin,uint64_t hash=tigerShark) {
     for(bool mission : {false,true}) {
-        Entity e=invoke<Entity>(N::OBJECT::GET_CLOSEST_OBJECT_OF_TYPE,origin,.75f,tigerShark,uint64_t{},mission);
-        if(bait(e) && !ENTITY::IS_ENTITY_ATTACHED(e) && dist(pos(e),origin)<.75f) return e;
+        Entity e=invoke<Entity>(N::OBJECT::GET_CLOSEST_OBJECT_OF_TYPE,origin,.75f,hash,uint64_t{},mission);
+        if(bait(e,hash) && !ENTITY::IS_ENTITY_ATTACHED(e) && dist(pos(e),origin)<.75f) return e;
     }
     return {};
 }
-static void discard(Entity e) {
-    if(bait(e) && !ENTITY::IS_ENTITY_ATTACHED(e)) {
+static void discard(Entity e,uint64_t hash=tigerShark) {
+    if(bait(e,hash) && !ENTITY::IS_ENTITY_ATTACHED(e)) {
         alignas(16) Entity item=e;
         invoke<void>(N::OBJECT::DELETE_OBJECT,&item);
     }
 }
-struct PendingFish {
+template<uint64_t hash> struct PendingProp {
     V spawn{};
     U submitted{};
     bool waiting{},direct{};
     vise_menu::scarlett::AsyncEntityTask task{};
     void request(V at,U now) {
-        if(waiting || findBait(at).valid()) return;
+        if(waiting || findBait(at,hash).valid()) return;
         spawn=at;submitted=now;
         waiting=true;
-        direct=invoke<int>(queueObject,tigerShark,at,false)!=1;
-        if(direct) invoke<void>(Stream::REQUEST_MODEL,tigerShark,false);
+        direct=invoke<int>(queueObject,hash,at,false)!=1;
+        if(direct) invoke<void>(Stream::REQUEST_MODEL,hash,false);
     }
     Entity poll(U now) {
         if(!waiting) return {};
@@ -341,15 +389,15 @@ struct PendingFish {
             // slot. Use the same mapped VISE task path as bird creation.
             namespace sdk=vise_menu::scarlett;
             if(!task.active && now-submitted<1400) {
-                if(!invoke<bool>(Stream::HAS_MODEL_LOADED,tigerShark)) return {};
+                if(!invoke<bool>(Stream::HAS_MODEL_LOADED,hash)) return {};
                 vise_menu::natives::Invoker inv;
                 inv.bind(game::host);
                 std::string reason;
-                if(sdk::submit_object_create_task(inv,tigerShark,{spawn.x,spawn.y,spawn.z},
+                if(sdk::submit_object_create_task(inv,hash,{spawn.x,spawn.y,spawn.z},
                                                    false,false,0,task,&reason)) return {};
                 if(sdk::is_transient_task_token_reason(reason)) return {};
-                status(reason.empty()?"tiger shark task submission failed":reason.c_str());
-            } else if(!task.active) status("tiger shark model not ready; check VFS stream override");
+                status(reason.empty()?"prey task submission failed":reason.c_str());
+            } else if(!task.active) status("prey model not ready; check VFS stream override");
             Entity result{};
             if(task.active) {
                 vise::NativeHandle handle{};
@@ -357,21 +405,22 @@ struct PendingFish {
                 const int state=sdk::poll_async_entity_task(task,handle,refused);
                 if(!state) return {};
                 Entity e{handle.lo,handle.hi};
-                if(state>0 && bait(e) && !ENTITY::IS_ENTITY_ATTACHED(e)) result=e;
-                else status("tiger shark task did not return a valid fish");
+                if(state>0 && bait(e,hash) && !ENTITY::IS_ENTITY_ATTACHED(e)) result=e;
+                else status("prey task did not return a valid prey");
             }
-            invoke<void>(Stream::SET_MODEL_AS_NO_LONGER_NEEDED,tigerShark);
+            invoke<void>(Stream::SET_MODEL_AS_NO_LONGER_NEEDED,hash);
             waiting=direct=false;
             return result;
         }
-        auto f=findBait(spawn);
+        auto f=findBait(spawn,hash);
         if(f.valid() || now-submitted>12000) waiting=false;
         return f;
     }
 };
+using PendingFish=PendingProp<tigerShark>;
 enum class Mode {Idle,Finding,DebugSpawn,Loading,Starting,Playing};
 struct Controller {
-    const char* feedback="Ready";
+    const char* feedback="就绪";
     U reports{};
     Mode mode{};
     Preview preview;
@@ -404,7 +453,8 @@ struct Controller {
     bool relocating{},wasStaying{},adopting{};
     struct Watch {
         U since{},wait{},probe{},attempt{};
-        bool checking{},outbound{};
+        bool checking{},outbound{},direct{},shortLane{},roost{},move{},changing{};
+        U glance{4100};
         Site water{},exit{};
         PerchSearch route{};
     } watch;
@@ -426,7 +476,7 @@ struct Controller {
     bool restoreCollision{},wet{};
     V begin{},expected{};
     U started{}, lastScan{},lastEnd{},cooldown{},lastPoll{};
-    U scans{}, sightings{}, launches{}, successes{};
+    U scans{}, findRequests{}, sightings{}, launches{}, successes{};
     float phase{};
     float pitch{};
     unsigned probes{};
@@ -439,60 +489,83 @@ struct Controller {
         bool fishing,wild,refill;
         const shore::Point* home{};
         V water{};
-        U previewTicket{};
+        U previewTicket{},kind{},generation{};
+        bool anchored{},perching{};
+        wildSites::Role role{};
         vise_menu::scarlett::AsyncEntityTask task{};
     };
     std::list<SpawnJob> jobs;
     Respawn refresh;
     Habitat habitat;
-    bool markRefresh{};
-    U markerStart{},markerScan{};
-    void trackWild(Entity player,V p,U now,bool force=false) {
-        if(!force && (!markRefresh || now-markerScan<250)) return;
-        if(!force && now-markerStart>=60000) {
-            markRefresh=false;locator.start({},now);return;
+    // Find is a one-shot command. The only persistent work is projection
+    // of one selected entity. A missing bird never triggers another search.
+    void findKingfisher(Entity player,V p,U now) {
+        ++findRequests;
+        flight.survey(player,p);
+        habitat.census(now,player,p,flight,true);
+        Entity best=habitat.closest;
+        if(!best.valid()) {
+            float nearest=Respawn::radius;
+            for(const auto& b:flight.birds) if(isKingfisher(b.e) && !ENTITY::IS_ENTITY_DEAD(b.e)) {
+                const float d=dist(pos(b.e),p);
+                if(d<=nearest) {best=b.e;nearest=d;}
+            }
         }
-        markerScan=now;
-        habitat.census(now,player,p,flight);
-        const Entity next=habitat.closest;
-        if(!next.valid()) {
-            if(markRefresh && locator.tracking) locator.start({},now);
-            return;
-        }
-        if(!force && locator.tracking && isKingfisher(locator.target) &&
-           !ENTITY::IS_ENTITY_DEAD(locator.target) &&
-           dist(pos(locator.target),p)<=std::min(Respawn::radius,habitat.nearest+5.f)) return;
-        locator.start(next,now);
-        char line[120];
-        std::snprintf(line,sizeof line,"tracking wetland bird at %.1f m, native=%u mod=%u",habitat.nearest,habitat.native,habitat.local);
-        status(line);
+        locator.start(best,now);
+        feedback=best.valid()?"正在标记翠鸟":"120 米内没有找到翠鸟";
     }
-    struct Check {Entity e;U id,created;bool checked{};};
+    struct Check {Entity e;U id,created;bool checked{};U kind{},previewTicket{};};
     std::list<Check> checks;
     Locator locator;
     U spawned{},failed{};
     Entity testBird{};
+    #include "Flock.h"
+    #include "TestCleanup.h"
     void enqueue(V at,V dir,U now,bool fishing,bool wild=false,bool refill=false,
-                 const shore::Point* home=nullptr,V water={}) {
-        if(jobs.empty()) invoke<void>(Stream::REQUEST_MODEL,model);
+                 const shore::Point* home=nullptr,V water={},U kind=0) {
+        if(std::none_of(jobs.begin(),jobs.end(),[&](auto& j){return j.kind==kind;}))
+            invoke<void>(Stream::REQUEST_MODEL,species[kind].hash);
         jobs.push_back({at,std::atan2(-dir.x,dir.y),now,fishing,wild,refill,home,water});
+        jobs.back().kind=kind;
+        jobs.back().generation=generation[kind];
         if(refill) ++refresh.pending;
-        if(!wild) feedback=fishing || home?"Perch spawn queued":"Spawn queued";
+        if(!wild) feedback=fishing || home?"等待在栖枝生成":"等待生成";
+    }
+    U manualKingSlots(U wanted) {
+        if(!wanted) return 0;
+        // Include unsubmitted and pinned requests so a burst cannot create
+        // an unbounded list before the first result is visible.
+        constexpr U limit=16;
+        U held=0;
+        for(const auto& b:flight.birds) if(b.own && !b.wild) ++held;
+        for(const auto& j:jobs) if(!j.kind && !j.wild && !j.previewTicket) ++held;
+        const U available=limit-std::min(held,limit);
+        if(wanted>available) feedback="测试翠鸟已达上限，请先清除";
+        return std::min(wanted,available);
     }
     void spawnTick(U now,Entity player,U clicks) {
         namespace sdk=vise_menu::scarlett;
         for(auto it=checks.begin();it!=checks.end();) {
+            // A preview can be deleted and another one spawned before
+            // the delayed visibility check. Reject stale ownership first.
+            const bool owned=it->previewTicket?
+                (it->previewTicket==preview.ticket && it->e==previewEntity):
+                (!it->kind ? flight.owns(it->e) : std::any_of(flock.begin(),flock.end(),[&](const Resident& b) {
+                    return b.kind==it->kind && b.e==it->e;
+                }));
+            if(!owned) {it=checks.erase(it);continue;}
             const U age=now-it->created;
             if(age<(it->checked?1000u:200u)) {++it;continue;}
-            if(isKingfisher(it->e)) {
+            if(matchesBird(it->e,it->kind)) {
                 reveal(it->e,it->id,age);
                 if(age<1000) {it->checked=true;++it;continue;}
             } else status("spawned bird lost during visibility check");
             it=checks.erase(it);
         }
+        clicks=manualKingSlots(clicks);
         if(clicks) {
             if(!exists(player)) {
-                feedback="Player unavailable";failed+=clicks;
+                feedback="玩家暂不可用";failed+=clicks;
             } else {
                 const auto camera=BirdCamera::read();
                 const V p=pos(player);
@@ -501,35 +574,51 @@ struct Controller {
                 float ground{};
                 if(LowFlight::level(at,ground)) at.z=std::max(at.z,ground+.35f);
                 const V d=toward(at,p,camera.view.dir);
-                if(!valid(at)) {feedback="Invalid coordinates";failed+=clicks;}
+                if(!valid(at)) {feedback="坐标无效";failed+=clicks;}
                 else for(U i=0;i<clicks;++i) enqueue(at,d,now,false);
             }
         }
         if(jobs.empty()) return;
         vise_menu::natives::Invoker inv;
         inv.bind(game::host);
-        const bool loaded=invoke<bool>(Stream::HAS_MODEL_LOADED,model);
+        auto drop=[&](auto it) {
+            const U kind=it->kind;
+            auto next=jobs.erase(it);
+            if(std::none_of(jobs.begin(),jobs.end(),[&](auto& j){return j.kind==kind;}))
+                invoke<void>(Stream::SET_MODEL_AS_NO_LONGER_NEEDED,species[kind].hash);
+            return next;
+        };
         for(auto it=jobs.begin();it!=jobs.end();) {
             auto& job=*it;
             std::string reason;
             Entity created{};
-            if(job.previewTicket && job.previewTicket!=preview.ticket && !job.task.active) {
-                it=jobs.erase(it);continue;
+            const auto hash=species[job.kind].hash;
+            const bool loaded=invoke<bool>(Stream::HAS_MODEL_LOADED,hash);
+            const bool cancelled=job.previewTicket?job.previewTicket!=preview.ticket:
+                job.wild?(job.kind && !wildEnabled.load()):job.generation!=generation[job.kind];
+            if(cancelled && !job.task.active) {
+                it=drop(it);continue;
             }
             if(!job.task.active) {
                 if(job.wild && (!exists(player) || dist(pos(player),job.point)>Respawn::radius)) {
                     reason="shoreline perch out of range";
+                } else if(job.kind==2 && BirdDefinition::token && !BirdDefinition::blackbirdReady()) {
+                    if(now-job.queued<18000) {
+                        if(!job.wild) feedback="等待乌鸫模型就绪";
+                        ++it;continue;
+                    }
+                    reason="robin definition unavailable";
                 } else if(!loaded) {
                     if(now-job.queued<18000) {++it;continue;}
                     reason="model load timed out";
                 } else {
                     auto p=job.point;
-                    if(sdk::submit_ped_create_task(inv,model,{p.x,p.y,p.z},job.heading,job.task,&reason)) {
+                    if(sdk::submit_ped_create_task(inv,hash,{p.x,p.y,p.z},job.heading,job.task,&reason)) {
                         status("ped task submitted");++it;continue;
                     }
                     if(sdk::is_transient_task_token_reason(reason)) {
                         if(now-job.queued<18000) {
-                            feedback="Waiting for script";++it;continue;
+                            feedback="等待脚本就绪";++it;continue;
                         }
                     }
                 }
@@ -539,34 +628,40 @@ struct Controller {
                 int result=sdk::poll_async_entity_task(job.task,handle,refused);
                 if(!result) {++it;continue;}
                 Entity e{handle.lo,handle.hi};
-                if(result>0 && isKingfisher(e)) created=e;
+                if(result>0 && matchesBird(e,job.kind)) created=e;
                 else reason=refused?"game refused spawn":"no matching entity";
             }
-            if(job.previewTicket) {
+            if(cancelled) {
+                if(created.valid()) {
+                    if(job.wild) Preview::remove(created,job.kind);
+                    else retireTest(created,job.kind,{},now);
+                }
+            } else if(job.previewTicket) {
                 if(created.valid() && job.previewTicket==preview.ticket) {
                     reveal(created,++spawned,0);
-                    checks.push_back({created,spawned,now});
-                    feedback="Preview created";
+                    checks.push_back({created,spawned,now,false,job.kind,job.previewTicket});
+                    feedback="已生成预览鸟";
                 }
                 if(!created.valid() && job.previewTicket==preview.ticket) {++failed;status(reason.c_str());}
                 preview.created(job.previewTicket,created,job.heading,now);
             } else if(created.valid()) {
-                ++spawned;if(!job.wild) feedback="Created - check locator";
+                ++spawned;if(!job.wild && job.kind==selected) feedback="已生成，可单次查找";
                 reveal(created,spawned,0);
-                checks.push_back({created,spawned,now});
-                if(job.wild) {
+                checks.push_back({created,spawned,now,false,job.kind});
+                if(job.kind) {
+                    rememberBird(created,job,now);
+                } else if(job.wild) {
                     ++habitat.created;
-                    habitat.checked=0;markerScan=0;
+                    habitat.checked=0;
                     invoke<void>(N::FLOCK::_ALLOW_ANIMAL_WILD_BEHAVIOUR,created,true);
                     const V dir{-std::sin(job.heading),std::cos(job.heading),0};
                     flight.settle(created,job.home?job.water:job.point,now,job.home,dir);
                     if(!job.home) LowFlight::guide(created,{job.point,dir},job.point.z-1.65f);
                     status("habitat: live mod kingfisher created");
                 } else {
-                    flight.remember(created,true);
-                    if(job.home) flight.park(created,job.home,{-std::sin(job.heading),std::cos(job.heading),0},now);
-                    markRefresh=false;
-                    locator.start(created,now);
+                    if(job.fishing || job.perching) flight.remember(created,true);
+                    else flight.settle(created,job.water,now,job.home,{-std::sin(job.heading),std::cos(job.heading),0},false);
+                    // Manual spawns do not enable the 120 m locator.
                 }
                 if(job.home) {
                     char msg[144];const auto at=job.home->at;
@@ -575,18 +670,18 @@ struct Controller {
                     status(msg);
                 }
                 if(job.fishing) testBird=created;
+                if(job.perching && mode==Mode::Idle && eligible(created)) startPerch(created,now,false);
             } else {
                 ++failed;
-                if(job.wild) ++habitat.failures;
+                if(job.wild && !job.kind) ++habitat.failures;
                 if(job.fishing) finish(now,"branch spawn failed");
-                feedback=!loaded?"Model load timed out":reason=="no_tls_prog"?"Script unavailable":
+                feedback=!loaded?"模型加载超时":reason=="no_tls_prog"?"Script unavailable":
                     sdk::is_transient_task_token_reason(reason)?"No spawn task":"Spawn failed - see log";
                 status(reason.empty()?"spawn failed":reason.c_str());
             }
             if(job.refill) refresh.complete(created);
-            it=jobs.erase(it);
+            it=drop(it);
         }
-        if(jobs.empty()) invoke<void>(Stream::SET_MODEL_AS_NO_LONGER_NEEDED,model);
     }
     bool playing() const {
         return ENTITY::IS_ENTITY_PLAYING_ANIM(subject,activeClip.dict,activeClip.clip,1);
@@ -594,6 +689,7 @@ struct Controller {
     bool loaded(Motion m) const {return clips::ready(playback(m));}
     void transition(Mode to,U now) {mode=to;started=now;}
     clips::Pose wingPose(Motion route,U elapsed) const {
+        if(route.dict==hunt.dict && watch.direct) elapsed+=plungeAt;
         const bool leaving=route.dict==seek.dict && fromBranch() && !relocating;
         const float rise=route.dict==carry.dict?branch.base.z-launch.base.z:launch.base.z-begin.z;
         auto pose=clips::flight(route,elapsed,leaving,rise);
@@ -673,9 +769,10 @@ struct Controller {
         status(reason);
     }
     void report() const {
+        reportResources();
         char line[171];
-        std::snprintf(line,sizeof line,"mode=%u scans=%u sightings=%u calls=%u started=%u finished=%u meals=%u hits=%u clip=%08x loaded=%d phase=%.3f",
-            unsigned(mode),scans,sightings,whistle.count,launches,successes,meals,strikes,
+        std::snprintf(line,sizeof line,"mode=%u fishLists=%u findClicks=%u sightings=%u calls=%u started=%u finished=%u meals=%u hits=%u clip=%08x loaded=%d phase=%.3f",
+            unsigned(mode),scans,findRequests,sightings,whistle.count,launches,successes,meals,strikes,
             activeClip.clip,int(loaded(current)),phase);
         status(line);
         std::snprintf(line,sizeof line,"waterbird pools=%s natural=%u scanned=%d readable=%d unknown=%d respawn=%s rate=%.1fx",
@@ -684,7 +781,8 @@ struct Controller {
         status(line);
     }
     bool select(Entity e,V player,U now) {
-        for(const auto& b:flight.birds) if(b.e==e && b.home) return false;
+        for(const auto& b:flight.birds) if(b.e==e && (b.home ||
+            (b.forager && !b.wild && b.perchTry==b.born))) return false;
         if(!eligible(e)) return false;
         ++sightings;
         V p=pos(e);
@@ -711,21 +809,13 @@ struct Controller {
     }
     void perchNearby(Entity player,V p,U now) {
         if(mode!=Mode::Idle) {feedback="Busy - stop current test";return;}
-        Entity e=locator.target;
-        if(!eligible(e)) {
-            float nearest=INFINITY;
-            auto consider=[&](Entity candidate) {
-                if(!eligible(candidate)) return;
-                const float d=dist(pos(candidate),p);
-                if(d<nearest) {nearest=d;e=candidate;}
-            };
-            for(auto& b:flight.birds) consider(b.e);
-            Entity list[64]{};
-            const auto n=nearby(player,list);
-            for(unsigned i=0;i<n;++i) consider(list[i]);
-        }
-        if(!eligible(e)) {feedback="No bird - spawn one first";return;}
-        startPerch(e,now,false);
+        const auto camera=BirdCamera::read();
+        auto at=camera.center(4.5f);
+        if(dist(at,p)<1.5f) at=camera.center(6.f);
+        if(!valid(at)) {feedback="坐标无效";return;}
+        enqueue(at,toward(at,p,camera.view.dir),now,false);
+        jobs.back().perching=true;
+        feedback="正在生成翠鸟并寻找落脚点";
     }
     void startPerch(Entity e,U now,bool autonomous) {
         const V at=pos(e);
@@ -738,21 +828,29 @@ struct Controller {
         subject=e;debug=!autonomous;perchOnly=true;outer=false;
         automatic=autonomous;
         preyScale=birdScale(e);
-        if(debug) locator.start(e,now);
+        // Locating a bird is independent of starting a perch test.
         for(auto m:motions) invoke<void>(Stream::REQUEST_ANIM_DICT,m.dict);
         requested=true;
         transition(Mode::Loading,now);
         if(debug) feedback="Searching around bird";
         status(automatic?"kingfisher seeking branch":"manual perch requested");
     }
-    void scan(Entity player,V p,U now) {
+    // Only discover new fishing candidates occasionally. The frequent hunt
+    // check uses known handles, without a nearby-ped query or debug census.
+    U lastDiscovery{};
+    V discoveryAt{};
+    void discoverFishers(Entity player,V p,U now) {
+        if(scans && now-lastDiscovery<4500 &&
+           (now-lastDiscovery<1500 || dist(discoveryAt,p)<15.f)) return;
+        if(!fishingHours()) return;
+        lastDiscovery=now;discoveryAt=p;++scans;
         Entity list[64]{};
-        unsigned n=nearby(player,list);
-        ++scans;
-        for(unsigned i=0;i<n;i++)
-            if(list[i]!=player && select(list[i],p,now)) return;
-        for(auto& b:flight.birds)
-            if(b.wild && std::find(list,list+n,b.e)==list+n && select(b.e,p,now)) return;
+        const unsigned n=nearby(player,list);
+        for(unsigned i=0;i<n;i++) {
+            const Entity e=list[i];
+            if(e!=player && isKingfisher(e) && dist(pos(e),p)<=43.f)
+                flight.remember(e,false);
+        }
     }
     static V toward(V from,V to,V fallback) {
         const float x=to.x-from.x,y=to.y-from.y,d=std::hypot(x,y);
@@ -767,6 +865,8 @@ struct Controller {
         if(subject.valid() && subject!=self && (lastGrip || fromBranch()) && dist(branch.base,at)<.6f) return true;
         for(const auto& b:flight.birds)
             if(b.e!=self && isKingfisher(b.e) && dist(pos(b.e),at)<.6f) return true;
+        for(const auto& b:flock) if(b.e!=self && matchesBird(b.e,b.kind) &&
+            (dist(pos(b.e),at)<.6f || (b.flight.active && dist(b.destination,at)<.6f))) return true;
         for(const auto& j:jobs) if(dist(j.point,at)<.6f) return true;
         return false;
     }
@@ -1055,10 +1155,12 @@ struct Controller {
     void postCatch(U now) {
         if(current.dict==seek.dict) {
             if(fromBranch() && !relocating) {
-                // Fly the pre-cleared return curve in reverse, then cross the
-                // last two metres over water to the start of the hover.
-                const float u=ease(phase/.77f),v=ease((phase-.77f)/.23f);
-                const Site route=search.route(1-u);
+                // Only the hovering route crosses the last two metres over
+                // water. The direct strike has its own swept approach.
+                const bool single=watch.direct || watch.changing;
+                const float u=single?phase*phase*(2.f-phase):ease(phase/.77f);
+                const float v=single?0.f:ease((phase-.77f)/.23f);
+                const Site route=(watch.direct?watch.route:search).route(1-u);
                 const V end=hoverPoint();
                 expected={route.base.x+(end.x-launch.base.x)*v+(begin.x-branch.base.x)*(1-u),
                           route.base.y+(end.y-launch.base.y)*v+(begin.y-branch.base.y)*(1-u),
@@ -1066,8 +1168,27 @@ struct Controller {
                 const float heading=turn(turn(yaw(branch.dir),yaw({-route.dir.x,-route.dir.y,0}),phase*6),
                                          yaw(location.dir),(phase-.78f)/.22f);
                 ENTITY::SET_ENTITY_COORDS_NO_OFFSET(subject,expected,true,true,false,0.f);
-                invoke<void>(Ent::SET_ENTITY_HEADING,subject,heading);
-                if(phase>=1 && !play(hunt,now)) finish(now,"dive unavailable");
+                if(watch.direct) {
+                    pitch=-.48f*ease((phase-.68f)/.32f);
+                    ENTITY::SET_ENTITY_ROTATION(subject,{pitch,0,heading},2,false);
+                } else invoke<void>(Ent::SET_ENTITY_HEADING,subject,heading);
+                if(phase<1) return;
+                if(watch.changing) {
+                    search=watch.route;watch.outbound=false;
+                    advance(now);
+                } else if(!debug && !fishingHours()) {
+                    // Dusk during departure. Retrace the cleared path without fishing.
+                    if(watch.direct) {
+                        search=watch.route;launch={expected,location.dir};
+                        pitch=0;
+                        ENTITY::SET_ENTITY_ROTATION(subject,{0,0,heading},2,false);
+                    }
+                    else if(dist(expected,launch.base)>.15f) {
+                        LowFlight::guide(subject,{expected,location.dir},location.base.z);
+                        finish(now,"dusk before fishing");return;
+                    }
+                    perchOnly=true;advance(now);
+                } else if(!play(hunt,now)) finish(now,"dive unavailable");
                 return;
             }
             const float gain=ease(phase*4);
@@ -1155,14 +1276,14 @@ struct Controller {
             expected=perchPoint();
             ENTITY::SET_ENTITY_ROTATION(subject,{0,0,yaw(branch.dir)},2,false);
             if(loaded(rest) && play(rest,now)) {
-                if(perchOnly) feedback="Perched";
+                if(perchOnly) feedback="已落枝";
                 if(branchTest || perchOnly || !debug) {
                     staying=true;
                     if(!perchOnly && !wasStaying) ++successes;
                     if(swallowed && !wasStaying) ++meals;
                     if(restoreCollision) ENTITY::SET_ENTITY_COLLISION(subject,false,true,false);
                     restoreCollision=false;
-                    if(branchTest) feedback=swallowed?"Meal done - staying":"Back on home perch";
+                    if(branchTest) feedback=swallowed?"已吞下鱼，停在枝头":"已返回栖枝";
                     if(debug) status("test complete: holding native perch until Stop Test");
                     else beginWatch(now);
                 }
@@ -1233,17 +1354,33 @@ struct Controller {
         if(cmd&ToggleScale) feedback=debugScale.owned?"10x - spawn a new bird":
             debugScale.enabled?"Waiting for model":"1x - spawn a new bird";
         const bool active=ready && exists(player) && !ENTITY::IS_ENTITY_DEAD(player);
-        if((cmd&ClearPreview) || (!active && preview.state!=Preview::Empty)) {
-            preview.clear();
-            if(cmd&ClearPreview) feedback="Preview cleared";
+        const U kind=selectedSpecies.load();
+        const bool switched=kind!=selected;
+        if(switched) {
+            selected=kind;locator.off();
+            flight.natural={};census[kind][0]=0;
+            feedback="就绪";
         }
-        else if((cmd&PlayPreview) && active && preview.request(now)) {
-            enqueue(preview.at,preview.direction,now,false);
+        if((cmd&StopTest) && std::any_of(jobs.begin(),jobs.end(),[](const auto& j){return j.perching;}))
+            cmd=ClearBirds|(cmd&Report);
+        testTick(now,active,switched,cmd,clicks,perched);
+        if(previewMenu::hold.load() && (cmd&(ViewSpawn|SiteSpawn))) {
+            if(active) fixedSpawn(player,now,cmd&SiteSpawn);
+            else feedback="玩家暂不可用";
+            cmd&=~U(ViewSpawn|SiteSpawn);
+        }
+        if(!selected && (cmd&ViewSpawn)) ++clicks;
+        if(active && (cmd&animations) && preview.request(selected,cmd,cleanup.anchor)) {
+            enqueue(preview.at,preview.direction,now,false,false,false,nullptr,{},selected);
             jobs.back().previewTicket=preview.ticket;
-            feedback="Preview queued";
+            feedback="等待生成预览鸟";
         }
+        flockTick(now,player,active,cmd);
         spawnTick(now,player,clicks);
         preview.tick(now);
+        updateNightSound(now,active);
+        updateBlackbirdSound(now,active,cmd);
+        wormTick(now,active);
         if(cmd&Report) {report();++reports;}
         if(pending.waiting && (pending.direct || now-lastPoll>=65)) {
             lastPoll=now;
@@ -1268,25 +1405,7 @@ struct Controller {
         const U priorPhase=refresh.phase;
         refresh.update(now,player,active,flight);
         const bool checkpoint=priorPhase!=refresh.phase && !refresh.stopped;
-        if(active && heronPools.verified) habitat.census(now,player,pos(player),flight);
-        if((cmd&Locate) && active) {
-            markRefresh=false;
-            habitat.census(now,player,pos(player),flight,true);
-            if(habitat.closest.valid()) trackWild(player,pos(player),now,true);
-            else if(!isKingfisher(locator.target) || ENTITY::IS_ENTITY_DEAD(locator.target) ||
-                    dist(pos(locator.target),pos(player))>Respawn::radius) {
-                locator.target={};
-                float nearest=Respawn::radius;
-                const V p=pos(player);
-                for(auto& b:flight.birds) if(isKingfisher(b.e) && !ENTITY::IS_ENTITY_DEAD(b.e)) {
-                    const float d=dist(pos(b.e),p);
-                    if(d<nearest) {locator.target=b.e;nearest=d;}
-                }
-            }
-            locator.find(player,now);
-            feedback=locator.tracking?"Tracking bird":"No kingfisher found";
-        }
-        if(markRefresh && active) trackWild(player,pos(player),now);
+        if(active && (cmd&Locate) && !selected) findKingfisher(player,pos(player),now);
         locator.update(player,now,active);
         if(((cmd&(Locate|Report)) || (locator.tracking && now==locator.since)) && locator.tracking)
             status(locator.info);
@@ -1294,7 +1413,7 @@ struct Controller {
         if(!active) {
             flight.natural={};
             if(mode!=Mode::Idle) finish(now,"player inactive");
-            if(perched || (cmd&~Report)) feedback="Enter free roam";
+            if(perched || (cmd&~Report)) feedback="请进入自由探索";
             return;
         }
         V p=pos(player);
@@ -1307,17 +1426,16 @@ struct Controller {
         }
         bool began=false;
         if(cmd&RespawnNearby) {
-            if(checkpoint || refresh.busy() || std::any_of(jobs.begin(),jobs.end(),[](const auto& j){return j.wild;}))
-                feedback="Refresh in progress";
+            if(checkpoint || refresh.busy() || std::any_of(jobs.begin(),jobs.end(),[](const auto& j){return j.wild && !j.kind;}))
+                feedback="正在刷新";
             else {
                 if(!debug && subject.valid() && (flight.wild(subject) || Respawn::ambient({subject,model},player,p,flight)))
                     finish(now,"ambient hunt ended for bird refresh");
                 habitat.reset(now);
-                markRefresh=true;markerStart=now;markerScan=now;
-                locator.start({},now);
+                locator.off();
                 refresh.begin(now,player,p,flight);
                 began=true;
-                feedback="Refreshing local birds";
+                feedback="正在刷新附近野生鸟";
             }
         }
         if(heronPools.verified==std::size(HeronPools::targets) && !began) {
@@ -1329,14 +1447,17 @@ struct Controller {
         }
         // The last scan can still queue a bird. Wait for the actual task result.
         if(checkpoint && !began) refresh.report();
+        if(mode==Mode::Idle && !cleanup.busy && preview.state==Preview::Empty && !refresh.busy() &&
+           !pending.waiting && !(cmd&(Locate|FindSpecies|TestHunt|Perch))) discoverFishers(player,p,now);
         flight.update(now,player,p,subject.valid()?subject:testBird,whistle);
+        perched=manualKingSlots(perched);
         for(U i=0;i<perched;++i) if(!spawnOnPerch(player,p,now)) {
-            feedback="No free native perch in view";break;
+            feedback="镜头内没有空闲栖枝";break;
         }
         if(cmd&StopTest) {
             if(debug && mode!=Mode::Idle) {
                 finish(now,"debug test cancelled");
-                feedback="Test stopped";
+                feedback="测试已停止";
                 return;
             }
             bool released=false;
@@ -1346,7 +1467,7 @@ struct Controller {
                     invoke<void>(N::TASK::STOP_ANIM_TASK,b.e,b.idle.dict,b.idle.clip,.08f);
                 released=true;
             }
-            feedback=released?"Perch released":"No active test";
+            feedback=released?"已解除栖枝固定":"没有进行中的测试";
         }
         if(cmd&(PreviewCall|PreviewSing)) {
             const Voice kind=cmd&PreviewSing?Voice::Sing:Voice::Call;
@@ -1357,32 +1478,22 @@ struct Controller {
             const bool played=!busy;
 #endif
             if(played) {whistle.previewStarted=now;whistle.previewLength=duration(kind);}
-            feedback=busy?"Bird already calling":!played?"Audio unavailable":kind==Voice::Sing?"Sing played":"Call played";
-        }
-        if((cmd&TestHunt) && staying && debug && lastGrip && eligible(subject)) {
-            // A completed test already has a real bird at the desired point.
-            const Entity e=subject;
-            const auto home=shore::nearby(branch.base,.01f);
-            for(const auto& point:home) if(dist(point.point->at,branch.base)<.01f) {
-                flight.park(e,point.point,branch.dir,now);
-                finish(now,"rearming fishing test at home perch");
-                break;
-            }
+            feedback=busy?"翠鸟正在鸣叫":!played?"录音暂不可用":kind==Voice::Sing?"已播放翠鸟枝头鸣声":"已播放翠鸟飞行叫声";
         }
         if((automatic && (cmd&Perch)) || ((cmd&TestHunt) && mode!=Mode::Idle && !debug && !pending.waiting))
             finish(now,"ambient controller released for manual test");
         if(cmd&Perch) {perchNearby(player,p,now);return;}
         if(cmd&TestHunt) {
             if(mode!=Mode::Idle || pending.waiting) {
-                feedback="Busy - try again";
+                feedback="当前动作未结束，请稍后再试";
             } else {
                 lastScan=now;
-                feedback="Testing fishing";
+                feedback="正在测试捕鱼";
                 testFishing(player,p,now);return;
             }
         }
         if(mode==Mode::Idle) {
-            if(refresh.phase==1) return;
+            if(refresh.phase==1 || cleanup.busy || std::any_of(jobs.begin(),jobs.end(),[](const auto& j){return j.perching;})) return;
             if(!pending.waiting && flight.perched.valid() && eligible(flight.perched)) {
                 startPerch(flight.perched,now,true);
                 if(mode==Mode::Loading) {
@@ -1400,7 +1511,9 @@ struct Controller {
             }
             if(pending.waiting || now-lastScan<480) return;
             lastScan=now;
-            if(now-lastEnd>=cooldown) scan(player,p,now);
+            if(now-lastEnd>=cooldown && fishingHours() && preview.state==Preview::Empty) {
+                for(auto& b:flight.birds) if(select(b.e,p,now)) break;
+            }
             if(mode==Mode::Idle) {
                 const Entity next=flight.lookout(p,now);
                 if(next.valid()) startPerch(next,now,true);
@@ -1464,9 +1577,10 @@ struct Controller {
                 opening=true;
                 lastGrip=now;
                 if(!play(rest,now)) {finish(now,"starting perch unavailable");return;}
-                feedback="On starting perch";
+                feedback="已到起飞点";
                 return;
             }
+            if(!debug && !fishingHours()) {finish(now,"dusk before launch");return;}
             if(!loaded(hunt)) return;
             begin=pos(subject);
             if(!site(begin,forward(subject),false,location)) {finish(now,"left open water");return;}
@@ -1494,17 +1608,20 @@ struct Controller {
         }
         if(staying) {
             if(automatic && watchWater(now,p)) return;
-            if(lastGrip && !fish.valid() && now-landedAt>=800 && (!automatic || now-watch.since+2100<watch.wait))
+            if(lastGrip && !fish.valid() && now-landedAt>=800 &&
+               (!automatic || (!watch.roost && now-watch.since+2100<watch.wait)))
                 whistle.start(subject,expected,now,Voice::Sing,flight.owns(subject));
             expected=perchPoint();
-            if(automatic) {
+            if(automatic && !watch.roost) {
                 const U elapsed=now-watch.since;
-                const float glance=ease(float(elapsed%4100)/260.f)*ease((1270.f-float(elapsed%4100))/310.f);
+                const float clock=float(elapsed%watch.glance);
+                const float glance=ease(clock/260.f)*ease((1270.f-clock)/310.f);
                 const float focus=ease((float(elapsed)-float(watch.wait)+950.f)/720.f);
                 Feeding pose{};
                 pose.tilt=-.10f*glance-.14f*focus;
                 ENTITY::SET_ENTITY_ROTATION(subject,feedPose(pose),2,false);
-            } else invoke<void>(Ent::SET_ENTITY_HEADING,subject,yaw(branch.dir));
+            } else if(automatic) ENTITY::SET_ENTITY_ROTATION(subject,{0,0,yaw(branch.dir)},2,false);
+            else invoke<void>(Ent::SET_ENTITY_HEADING,subject,yaw(branch.dir));
             ENTITY::SET_ENTITY_COORDS_NO_OFFSET(subject,expected,true,true,false,0.f);
             // Renew a finite rest so unloading the ASI cannot leave an endless task.
             const bool activeRest=playing();
@@ -1526,6 +1643,7 @@ struct Controller {
             }
             switching=false;
             if(diving) {
+                if(!debug && !fishingHours()) {finish(now,"dusk before dive");return;}
                 begin=pos(subject);
                 if(!fromBranch() && !site(begin,forward(subject),false,location)) {finish(now,"lost water at launch");return;}
                 expected=begin;
@@ -1558,7 +1676,8 @@ struct Controller {
                 fallback=true;
                 if(!setWings(current,elapsed,now)) {finish(now,"wing transition failed");return;}
             }
-            phase=std::clamp(elapsed/float(current.ms),phase,1.f);
+            const U clock=elapsed+(diving && watch.direct?plungeAt:0);
+            phase=std::clamp(clock/float(current.ms),phase,1.f);
         } else if(!playing()) {
             if(phase<.92f || elapsed+100<current.ms) {finish(now,"clip interrupted");return;}
             phase=1.f;
@@ -1619,34 +1738,59 @@ struct Controller {
 };
 
 #include "FlightSheen.h"
+#include "Plumage.h"
 #include "DebugMenu.h"
+#include "FieldCheck.h"
+#include "HotReload.h"
+#include "ReloadResources.h"
 
 static void run() {
     if(!discovery.connect()) {
         discovery.stopped=true;
         status("game UI text API unavailable; skipping discovery name");
     }
+    status("Blackbird song / Bo Shunqi / xeno-canto.org/1180530 / 0-4.9 s mono excerpt / CC BY-NC-SA 4.0 https://creativecommons.org/licenses/by-nc-sa/4.0/");
+    status("Blackbird alarm / Bo Shunqi / xeno-canto.org/1136970 / 95.1-96.8 s mono excerpt / CC BY-NC-SA 4.0 https://creativecommons.org/licenses/by-nc-sa/4.0/");
+    status("Nightjar: Tiantian Zhao, xeno-canto.org/815589, 1.75-6.85 s, filtered, CC BY-NC-SA 4.0 https://creativecommons.org/licenses/by-nc-sa/4.0/");
     status("Call: Marie-Lan Taÿ Pamart, xeno-canto.org/476785, excerpt 4.06-6.10s, filtered, CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/");
     status("Sing: Jairam Vijayan, xeno-canto.org/758306, excerpt 8.43-9.32s, filtered, CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/");
     status("ambient hunting enabled; Ctrl+Shift+K test near water, Ctrl+Shift+J status");
-    Controller c;
-    shore::Map map;
+    for(U i=1;i<speciesCount;++i) {
+        auto& d=additionalNames[i-1];
+        d.index=i;d.stopped=discovery.stopped;d.ui=discovery.ui;
+    }
+    scriptResources=std::make_unique<ScriptResources>();
+    auto& c=scriptResources->c;
+    FieldCheck check;check.configure();
+    auto& map=scriptResources->map;
+    if(!reload::handoff(*scriptResources,false,invoke<U>(N::MISC::GET_GAME_TIMER)))
+        status("GBW ignored an incompatible previous cleanup receipt");
+    HotReload update;
     status("native perch spawn ready: 7946 shoreline / 2698 elevated / default 3x");
     for(;;) {
         const U now=invoke<U>(N::MISC::GET_GAME_TIMER);
         discovery.tick(now);
+        for(auto& d:additionalNames) d.tick(now);
         Entity player=PLAYER::PLAYER_PED_ID();
         bool ready=invoke<bool>(N::CAMERA::IS_SCREEN_FADED_IN) && exists(player)
                 && !invoke<bool>(N::ANIMSCENE::_IS_CUTSCENE_PLAYING);
+        plumage.tick(now,game::host,ready);
         auto cmd=commands.exchange(0);
         const U clicks=spawnClicks.exchange(0),perched=perchClicks.exchange(0);
+        if((cmd&ReloadBirds) || update.phase!=HotReload::Running) {
+            if(update.tick(c,map,now,ready,(cmd&ReloadBirds)!=0,HotReload::resolve())) {
+                menu::poll(c,true);scriptWait(0);continue;
+            }
+            cmd&=~U(ReloadBirds);
+        }
         if(ready) heronPools.update(now);
+        cmd=check.tick(c,now,ready,cmd);
         c.tick(now,player,ready,cmd,clicks,perched);
         // Fading into the pause map should not remove the markers it displays.
         map.update(now,ready || (map.mode && exists(player)),player);
         const bool lit=ready && sheen::update(c);
         menu::poll(c,cmd!=0 || clicks!=0 || perched!=0);
-        scriptWait(!previewEntity.valid() && !lit && !c.flight.restRequested && c.mode==Mode::Idle && c.jobs.empty() && !c.locator.tracking?(c.whistle.caller.valid()?40:100):0);
+        scriptWait((!c.cleanup.busy || c.cleanup.blocked) && !previewEntity.valid() && !c.needsFlockFrames() && !lit && !c.flight.restRequested && c.mode==Mode::Idle && c.jobs.empty() && !c.locator.tracking?(c.whistle.caller.valid()?40:100):0);
     }
 }
 }
@@ -1659,10 +1803,11 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info) {
     birdTls::runtime={};
     const bool mapped=birdTls::init();
     char line[96];
-    std::snprintf(line,sizeof line,"%s spawn TLS slot %d (%s)",projectVersion,kf::activeSlot(game::image.base_address),
-                  mapped?"Vodka":"default");
+    std::snprintf(line,sizeof line,"%s spawn TLS slot %d (%s) pid=%lu",projectVersion,kf::activeSlot(game::image.base_address),
+                  mapped?"Vodka":"default",static_cast<unsigned long>(GetCurrentProcessId()));
     kf::status(line);
     kf::BirdDefinition::connect();
+    kf::plumage.connect(host);
     vise_handle_t handle{};
     if(host->register_hud && game::available("overlay_draw") &&
        host->register_hud(host->ctx,kf::drawLocator,nullptr,&handle)==VISE_OK)
@@ -1674,12 +1819,16 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info) {
     return result;
 }
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1*) {
+    kf::reload::shutdown();
     kf::heronPools.restore();
     kf::BirdDefinition::disconnect();
     kf::debugScale.shutdown();
     kf::publish({});
     kf::menu::shutdown();
+    for(auto& d:kf::additionalNames) d.clear();
     kf::discovery.clear();
     kf::audio.close();
+    kf::nightAudio.close();
+    kf::blackbirdAudio.close();
 }
 #endif

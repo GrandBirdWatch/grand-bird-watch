@@ -135,17 +135,23 @@ def main():
                         '--joined', joined_glb, '--preview', preview], check=True)
         check(source, staged, preview, materials)
         from native_bird import bake, verify_drawable
+        from nested_lod import fit_nested, finish_low
         bake(source, staged, joined_glb, preview, materials, out, exe, game)
         subprocess.run([exe, 'mod', 'pack', '--loose', '--names', names,
                         game, staged, '-o', compiled], check=True)
         stream = out/'packed'/'stream'
         if stream.exists() and any(DONOR in p.name for p in stream.iterdir()):
             raise ValueError('Refusing to mix new stream assets with donor replacements')
+        original, fitted = Model(joined_glb), Model(preview)
         for name in NAMES:
-            verify_drawable(compiled/'stream'/name, Model(staged/GEOMETRY/(name+'.glb')))
+            part = Model(staged/GEOMETRY/(name+'.glb'))
+            verify_drawable(compiled/'stream'/name, part)
+            if '+' not in name:
+                fit_nested(compiled/'stream'/name, original, fitted, next(part.parts())[0])
             with (compiled/'stream'/name).open('rb') as f:
                 if f.read(4) != b'RSC8':
                     raise ValueError(f'Unexpected resource format: {name}')
+        finish_low(compiled/'stream', DONOR, PIECES)
         stream.mkdir(parents=True, exist_ok=True)
         # Only isolated filenames leave the scratch tree. The original part
         # names are needed by the local compiler, never by the installation.

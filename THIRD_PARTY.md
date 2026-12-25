@@ -47,3 +47,11 @@ The game, VODKA, VISE, vicerpf, Python dependencies and Zig have separate
 terms. This source distribution contains no extracted game models, textures,
 animation clips, map tables or reference photographs. Locally generated game
 content is outside the project's software license. Keep local builds private.
+
+## Grey Nightjar
+
+[XC815589 by Tiantian Zhao 赵天天](https://xeno-canto.org/815589), Nanjing, 2023. [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Noncommercial use only. [Edits and credit](kingfisher/runtime/XC815589.md).
+
+## Chinese Blackbird field recordings
+
+[Song XC1180530](https://xeno-canto.org/1180530) and [alarm XC1136970](https://xeno-canto.org/1136970) © Bo Shunqi 薄顺奇, Shanghai, 2026. These excerpts and their audiovisual adaptations are licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Noncommercial use only. See the edit details for the [song](kingfisher/runtime/XC1180530.md) and [alarm](kingfisher/runtime/XC1136970.md).

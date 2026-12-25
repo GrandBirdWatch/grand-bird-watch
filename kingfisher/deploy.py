@@ -8,11 +8,14 @@ import hashlib
 from pathlib import Path
 import shutil
 import struct
+from flock import EXTRA
 from textures import STORE, TARGET_ALBEDOS, TEXTURES
 
 BIRD = "crb_kingfisher_m_00"
 MODEL_FILES = [f"{BIRD}_{p}_00{lod}.zdd" for p in ("body","feather","teeth")
                for lod in ("","+hi","+lo")] + [BIRD + ".zkit", "crb_kingfisher_rig_00.zft"]
+for bird in EXTRA:
+    MODEL_FILES.extend([file.replace("kingfisher", bird.code) for file in MODEL_FILES[:11]])
 TABLES = ["platform/packs/base/" + s for s in
           ("data/kitped_definitions.zmt","data/metapeds.zmt",
            "models/metaped_textures_c.zmt","models/metapeds_c.zmt")]
@@ -75,6 +78,31 @@ def make_package(args):
     print("Assembled",len(FILES),"files under",out)
 
 
+def texture_session(lines):
+    # A global SDK reload creates a new vise-textures instance in .vise-hot.
+    # Never credit it with reads from a provider that has since shut down.
+    recent = []
+    for line in lines:
+        line = line.lower().replace("\\", "/")
+        if "[vise-textures]" not in line:
+            continue
+        if "unloaded cleanly" in line or ("vise-textures " in line and " loaded (" in line):
+            recent.clear()
+        recent.append(line)
+    return recent
+
+
+def verify_pool(lines):
+    require(lines and not any("standby" in line or "unloaded cleanly" in line or
+                              "hook not active" in line for line in lines),
+            "Texture provider inactive. Global plugin reload may have disconnected the texture pool.")
+    for marker in ("swapped the chunk table of ", "served the keys of "):
+        require(any(marker + STORE in line for line in lines),
+                f"Waiting for VISE '{marker}{STORE}' on the current texture provider.")
+    for role, key in TARGET_ALBEDOS.items():
+        require(any(f"adding {key:016x} " in line for line in lines), f"Missing texture registration: {role}")
+
+
 def verify_loader(mods, live=False):
     root = mods.parent
     require(not (root/"plugins/texswap.asi").exists(), "Use only vise-textures.asi, disable texswap.asi")
@@ -92,17 +120,15 @@ def verify_loader(mods, live=False):
         return
     log = (root/"vise.log").read_text(encoding="utf8", errors="replace").lower()
     session = log.rsplit("vise_core bootstrap started", 1)[-1]
-    lines = [line.replace("\\", "/") for line in session.splitlines() if "vise-textures" in line]
-    for marker in ("swapped the chunk table of ", "served the keys of "):
-        require(any(marker + STORE in line for line in lines),
-                f"No VISE '{marker}{STORE}' in latest launch. Check game path and plugin startup.")
+    lines = texture_session(session.splitlines())
+    verify_pool(lines)
     reads = []
     for role, key in TARGET_ALBEDOS.items():
-        require(any(f"adding {key:016x} " in line for line in lines), f"Missing texture registration: {role}")
         if any(f"read {key:016x}:" in line for line in lines):
             reads.append(role)
-    require("feather" in reads and any(r.startswith("body") for r in reads),
-            f"Registered, waiting for a visible bird. Texture reads so far: {reads}")
+    for prefix in [""] + [b.code + "_" for b in EXTRA]:
+        require(prefix + "feather" in reads and any(r.startswith(prefix + "body") for r in reads),
+                f"Waiting for a visible {prefix or 'kingfisher'} bird. Texture reads so far: {reads}")
     print("PASS VISE texture reads:", ", ".join(reads))
 
 

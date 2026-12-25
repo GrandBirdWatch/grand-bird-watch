@@ -14,6 +14,11 @@ function Invoke-KingfisherTool {
 Push-Location $root
 try {
     New-Item -ItemType Directory -Path "$package/plugins",$work -Force | Out-Null
+    Invoke-KingfisherTool python @('-B',"$PSScriptRoot/../flock.py","$work/species.inc")
+    Copy-Item -LiteralPath "$root/build/kingfisher/flock/nightjar.inc" -Destination "$work/nightjar.inc" -Force
+    foreach ($species in 'blackbird','nightheron') {
+        Copy-Item -LiteralPath "$root/build/kingfisher/flock/$species.inc" -Destination "$work/$species.inc" -Force
+    }
     $version = (Get-Content -LiteralPath "$root/VERSION" -Raw).Trim()
     if ($version -cnotmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Invalid project version in VERSION." }
     $versionHeader = "static constexpr char projectVersion[] = " + (ConvertTo-Json -InputObject $version -Compress) + ";"
@@ -24,6 +29,7 @@ try {
         '--tool',$Vicerpf,'--names',$Names,'--out',"$work/perches.inc")
     New-Item -ItemType Directory -Path "$package/scripts" -Force | Out-Null
     Copy-Item -LiteralPath "$PSScriptRoot/../KingfisherPerches.luau" -Destination "$package/scripts" -Force
+    Copy-Item -LiteralPath "$PSScriptRoot/../KingfisherPlumage.luau" -Destination "$package/scripts" -Force
     # Only the published C ABI is needed in the exception-free plugin.
     $header=Get-Content -Raw -LiteralPath "$dep/plugins/vise-menu/src/plugin_menu_registry.hpp"
     $start=$header.IndexOf('#define VISE_MENU_EXT_ABI_MAJOR')
@@ -43,6 +49,8 @@ try {
     Invoke-KingfisherTool $Zig ($flags+@('-DKF_MENU_TEST','-O1',"$PSScriptRoot/test.cpp",'-o',"$work/test.exe"))
     Invoke-KingfisherTool "$work/test.exe" @()
     $flags+=@('-fno-exceptions','-fno-rtti')
+    Invoke-KingfisherTool $Zig ($flags+@('-O1',"$PSScriptRoot/test_wild_sites.cpp",'-o',"$work/test_wild_sites.exe"))
+    Invoke-KingfisherTool "$work/test_wild_sites.exe" @()
     Invoke-KingfisherTool $Zig ($flags+@('-O1',"$PSScriptRoot/test_perch.cpp",'-o',"$work/test_perch.exe"))
     Invoke-KingfisherTool "$work/test_perch.exe" @()
     # The upstream x64 task helper compiles its TLS reader to a stub outside

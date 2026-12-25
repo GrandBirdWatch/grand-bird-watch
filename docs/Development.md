@@ -44,7 +44,7 @@ task helper. It only patches a generated task helper in `build/kf-runtime`.
 | `kingfisher/guide.py`, `progress_card.py` | Bird collection, story stats and optional loose Progress tile |
 | `kingfisher/perch_sites.py` | Build the shoreline index from local terrain, water and scenario data |
 | `kingfisher/runtime/` | ASI, VISE debug menu, field audio, behavior and C++ tests |
-| `kingfisher/Kingfisher*.luau` | Perch map and optional grid image |
+| `kingfisher/Kingfisher*.luau` | Perch map, optional grid image and feather texture references |
 | `kingfisher/manage.py` | Installation, integrity check, compatible updates and removal |
 
 ## Texture verification
@@ -53,12 +53,37 @@ The source PNG names stay stable. See kingfisher/textures.py for the final
 suffixed names and shard 2 keys. The model, kit and metadata use these same
 IDs. The builder reads only the stock directory to choose the BC7 sRGB template
 and its four mip chunks. The VISE 0.9.5 parser and planner run in check_vfs.exe
-against the real pool. They must preserve every old descriptor and append three
+against the real pool. They must preserve every old descriptor and append twelve
 textures with zero replacements. Keep the game folder as the second argument
 when running that executable manually. The VISE plugin scans .dgtex at startup.
-After a visible spawn, check-log requires the table swap, index, all three
-registrations, feathers and at least one body read. VISE limits per-key logging
+After visible spawns, check-log requires the table swap, index, all twelve
+registrations, feathers and at least one body read per species. VISE limits per-key logging
 to its first 64 requests. Check both sexes visually at near and far distances.
+
+For alpha.8 to alpha.9, publish with `manage.py hot` and use **只重载观鸟模组**.
+The three Luau files are watched independently. No streams changed in this update.
+The ASI confirms the current pool before requesting the twelve GBW maps via
+`KingfisherPlumage.luau`. The script owns the texture references across ASI
+reloads. A disconnected provider cannot service new reads. `check-hot` checks
+the current ASI report and evidence of GBW reads from the current provider.
+Check the actual colours in game even if all twelve keys report ready.
+
+Use `python -B kingfisher/check_colors.py --game $game --mods $mods` to
+decode the mounted maps and check the kit and drawable bindings offline.
+The controller test exercises 1,024 transfers of pending work across reloads.
+Compare `Kingfisher: resources` after clearing test birds at the same location
+with per-process dedicated GPU memory over several cycles. A balanced mock
+host only checks ownership and release calls.
+
+During a live test the workspace command below samples WDDM process memory
+every five seconds and records newly logged resource counts for that PID.
+Start sampling before the first clear. Compare settled samples after each
+clear. The counters cover the whole game process and all its mods.
+
+```powershell
+.\kingfisher\Measure-BirdResources.ps1 -Runner D:\VODKA |
+    Export-Csv -NoTypeInformation -NoClobber .\build\gbw-memory.csv
+```
 
 ## Integrating with a runner
 
@@ -78,24 +103,32 @@ spawn to confirm VISE texture reads in the current session.
 
 Run `python dist/Kingfisher/manage.py doctor --runner D:\VODKA --game "D:\Games\GTA VI"` to check a
 fresh runner. Add `--grid` if you plan to include the Progress tile.
-For a controlled update, build the next version and run its manager with
-`update`. Changes to the ASI and the two Luau files can be hot-loaded.
-The updater also accepts the exact transition from the title-only Birds card
-to the same-size bilingual card. It checks both file hashes and leaves the
-installed picture alone. Exit Progress before using the VFS rescan.
-Changed .dgtex files, model registrations, shared tables or a different grid
-selection need an offline reinstall. Check the loaded version in `vise.log`
-after **Reload Eligible Plugins**. Verify texture reads separately with
-`check-log`. The VFS menu provides **Rescan mods/ & mods/stream/** for
-compatible loose assets. A rescan alone does not confirm adoption of cached data.
+For a running four-bird installation use `manage.py hot` with the external runner.
+A motion change needs new, disjoint dictionary names. Extend the revision list
+in `flock.py`, bump the motion suffix, and regenerate the three display hashes.
+Keep old generations on the receipt until all their readers are gone. The
+updater verifies ownership, stages new assets and publishes the ASI last.
+Use VISE VFS **Rescan mods/ & mods/stream/**. The global plugin reload can
+disconnect the open texture pool. Use **Grand Bird Watch → Reload GBW Only**
+for a targeted request when the running plugin supports it. The script
+watcher handles Luau. When a targeted update is unavailable, preserve the
+plugin. Use `hot-models` and `check-models` for a compatible model generation.
+The 24 lower-detail files under `06-lod/addon` sort before the mounted
+originals. Wait for natural eviction and rescan if any were busy.
+`check-hot` requires the same process, the new version, 11 animation
+registrations, all 24 drawable bindings and the active texture provider.
+Inspect rendering and playback separately.
+Cached shared tables, texture pools and model definitions need a live binding
+before new content can ship. The hot updater refuses these changes and
+leaves the existing installation intact.
 
 ## Incremental assets
 
 The runner must be independent of the game folder. VISE registers the fish
 as a separate drawable and map type. The ASI adds one row to each of ten
 live population sets and restores its slots on unload. No ambient population
-file or stock prop is mounted. Close VODKA once to migrate the old two files.
-The manager backs up and removes only files matching the old receipt.
+file or stock prop is mounted. Keep incompatible legacy installs unchanged
+until a live migration exists.
 
 The build saves seven validated inputs under
 `%LOCALAPPDATA%/GrandBirdWatch/tables/1.0.2.1` for this user. Only
@@ -122,7 +155,7 @@ $version = (Get-Content -LiteralPath VERSION -Raw).Trim()
 python -B installer/build.py --python-embed $embed --output "dist/Grand-Bird-Watch-$version-local-setup.zip" --local-package dist/Kingfisher
 ```
 
-Extract the ZIP outside the game, close VODKA, and open **Install Grand Bird Watch.cmd**.
+Keep archives outside the game directory. Use the hot updater for a running installation.
 Use `--no-grid` if you want to skip the Progress card on first install. When a
 Kingfisher receipt already exists, the launcher uses the normal update checks.
 

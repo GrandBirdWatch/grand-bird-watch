@@ -4,9 +4,10 @@ from pathlib import Path
 from struct import unpack_from
 import subprocess
 
-from textures import verify_textures
-from registration import (BASE, BIRD, DONOR, LODS, NEW_ID, NEW_MODEL, OLD_ID, RIG, RIG_MODEL, RIG_ID,
-                          DISCOVERY_ID, PARTS, POOL_KEY, STOCK, TARGET_ALBEDOS, check_rsc,
+from textures import verify_textures, layers
+from flock import EXTRA
+from registration import (STREAM_BASES, BASE, BIRD, DONOR, LODS, NEW_ID, NEW_MODEL, OLD_ID, RIG, RIG_MODEL, RIG_ID,
+                          DISCOVERY_ID, PARTS, POOL_KEY, STOCK, check_rsc,
                           require, seal, u32, u64)
 
 
@@ -60,7 +61,7 @@ def kit_pages(data):
     return pages
 
 
-def verify_outfits(pages, variants, mesh_keys):
+def verify_outfits(pages, variants, mesh_keys, colors):
     """Follow outfit → alias or component → material; colors are not inferred by counts."""
     outfits = pages[0xA9D57751]
     refs = pages[0x67E54CB2]
@@ -94,9 +95,9 @@ def verify_outfits(pages, variants, mesh_keys):
         if len(targets) == 1:
             targets = links[targets[0]]
         used.update(targets)
-        body = TARGET_ALBEDOS["body" if sex == "male" else "body_female"]
+        body = colors["body" if sex == "male" else "body_female"]
         require(len(targets) == 3 and dict(parts[k] for k in targets) == {
-            "body": body, "teeth": body, "feather": TARGET_ALBEDOS["feather"]},
+            "body": body, "teeth": body, "feather": colors["feather"]},
             f"wrong body, bill or feather color in {sex} outfit 0x{int.from_bytes(key, 'little'):08X}")
     require(used == set(parts), "unused component")
 
@@ -111,31 +112,13 @@ def verify(game, tool, loose):
     stock, defs, mesh, texture = STOCK
     before, after = blocks(original(stock)), blocks(table(stock))
     root, n, capacity = unpack_from("<QHH", after[1])
-    require(root == 2 and n == capacity == 2715 and after[2][:-384] == before[2],
+    count = len(EXTRA) + 1
+    require(root == 2 and n == capacity == 2714 + count and after[2][:-384*count] == before[2],
             "unexpected stock model changes")
-    row = after[2][-384:]
-    require(row[184:188] == u32(DISCOVERY_ID) and after[2].count(u32(DISCOVERY_ID)) == 1,
-            "missing or shared kingfisher discovery label")
-    require(unpack_from("<QIIQ", row) == (NEW_MODEL, NEW_ID, NEW_ID, RIG_MODEL) and
-            row[372:376] == u32(POOL_KEY), "wrong model, skeleton or population key")
     pre, post = blocks(original(defs)), blocks(table(defs))
-    slots = [i for i in range(0, len(post[1]), 24) if post[1][i:i+4] == u32(NEW_ID)]
-    slot, = slots
-    require(slot == (NEW_ID % 4096)*24 and pre[1][slot:slot+24] == bytes(24)
-            and pre[1][:slot] == post[1][:slot] and pre[1][slot+24:] == post[1][slot+24:]
-            and post[3] == pre[3] and post[4][:-128] == pre[4], "unexpected kit edits")
-    require(unpack_from("<IIQ", post[2]) == (4096, 2717, 1), "invalid kit map count")
-    n, cap, ref = unpack_from("<IIQ", post[1], slot+8)
-    require(n == cap == 4 and ref == (len(pre[4]) << 20 | 4), "invalid kit pointer")
-    donor, = [i for i in range(0, len(pre[1]), 24) if pre[1][i:i+4] == u32(OLD_ID)]
-    ptr, = unpack_from("<Q", pre[1], donor+16)
-    stock_outfits = pre[ptr & 0xfffff][ptr >> 20:(ptr >> 20)+128]
-    new_outfits = post[4][-128:]
-    variants = []
-    for i in range(0, 128, 32):
-        a, b = stock_outfits[i:i+32], new_outfits[i:i+32]
-        require(a[:4] == b[:4] and a[8:] == b[8:], "outfit selector, flags or scale changed")
-        variants.append(b[4:8])
+    require(post[3] == pre[3] and post[4][:-128*count] == pre[4], "unexpected kit edits")
+    require(unpack_from("<IIQ", post[2]) == (4096, 2716 + count, 1), "invalid kit map count")
+    restored = bytearray(post[1])
 
     def added(key, idx, stride, number):
         orig = registry(original(key), idx, stride)
@@ -144,39 +127,85 @@ def verify(game, tool, loose):
                 "unexpected stock catalogue changes")
         return {k: result[k] for k in result.keys()-orig.keys()}
 
-    drawables = added(mesh, 0, 64, 3)
-    colors = added(texture, 1, 96, 3)
-    require(set(colors) == set(TARGET_ALBEDOS.values()), "wrong albedo IDs")
+    drawables = added(mesh, 0, 64, 3*count)
+    colors = added(texture, 1, 96, 3*count)
+    require(set(colors) == {v[2] for spec in (None, *EXTRA) for v in layers(spec).values()}, "wrong albedo IDs")
     verify_textures(game, loose)
     root = loose / "stream"
-    require(not list(root.rglob(DONOR+"*")), "donor resource in staging")
-    kit, = root.rglob(BIRD + ".zkit")
-    stream = kit.parent
-    fragment = (stream/(RIG+".zft")).read_bytes()
-    check_rsc(fragment)
-    require(fragment.count(RIG.encode())==2 and kit.read_bytes().count(u32(RIG_ID))==2,
-            "fragment links missing")
-    pages = kit_pages(kit.read_bytes())
-    components = pages[0xF795E8BA]
-    part_ids = {components[i:i+4] for i in range(0, len(components), 88)}
-    mesh_keys = {}
-    for part in PARTS:
-        stem = f"{BIRD}_{part}_00"
-        ids = subprocess.check_output([tool, "hash", "name64",
-            *(stem+lod for lod in LODS)]).splitlines()
-        row = drawables[int(ids[0],16)]
-        mesh_keys[int(ids[0],16)] = part
-        require(row[32:56] == b"".join(u64(int(k,16)) for k in ids), "bad LOD links")
-        albedo = u64(TARGET_ALBEDOS["feather" if part == "feather" else "body"])
-        for lod in LODS:
-            data = (stream / (stem+lod+".zdd")).read_bytes()
-            check_rsc(data)
-            keyaddr = unpack_from("<Q", data, 0x30)[0] - 0x50000000 + 16
-            require(data[keyaddr:keyaddr+4] in part_ids and data.count(albedo) == 1
-                    and (stem+".#dr").encode() in data, "mesh or material link broken")
-    verify_outfits(pages, variants, mesh_keys)
-    print("PASS stock records, selectors and scales intact; 9 drawables, 3 textures. "
-          "kit0/default: male, kit1/kit2: female, body and teeth agree for every outfit.")
+    for source in STREAM_BASES:
+        require(not list(root.rglob(source+"*")), "donor resource in staging")
+    for index, spec in enumerate((None, *EXTRA)):
+        if spec:
+            bird, identity, model = spec.stem, spec.model_id, spec.model
+            rig, rig_id, rig_model = spec.rig, spec.rig_id, spec.rig_model
+            population, discovery = spec.population, spec.discovery_id
+        else:
+            bird, identity, model = BIRD, NEW_ID, NEW_MODEL
+            rig, rig_id, rig_model = RIG, RIG_ID, RIG_MODEL
+            population, discovery = POOL_KEY, DISCOVERY_ID
+        colors = {k:v[2] for k,v in layers(spec).items()}
+        row = after[2][(2714+index)*384:(2715+index)*384]
+        source = spec.drawable_source if spec else DONOR
+        base_model = STREAM_BASES[source][1]
+        original_row, = [before[2][i:i+384] for i in range(0, len(before[2]), 384)
+                         if before[2][i:i+8] == u64(base_model)]
+        require(all(row[a:b] == original_row[a:b] for a,b in ((24,184),(188,316),(320,372),(376,384))),
+                f"wrong native profile for {bird}")
+        require(row[184:188] == u32(discovery) and after[2].count(u32(discovery)) == 1,
+                "missing or shared bird discovery label")
+        require(unpack_from("<QIIQ", row) == (model, identity, identity, rig_model) and
+                row[372:376] == u32(population), "wrong model, skeleton or population key")
+        require(abs(unpack_from("<f",row,316)[0] - (spec.scale if spec else 1.)) < 1e-5, "wrong scale")
+        slot, = [i for i in range(0, len(post[1]), 24) if post[1][i:i+4] == u32(identity)]
+        require(pre[1][slot:slot+24] == bytes(24), "changed stock kit")
+        for probe in range(4096):
+            pos = ((identity + probe) % 4096)*24
+            require(post[1][pos:pos+4] != bytes(4), "unreachable kit")
+            if pos == slot:
+                break
+        restored[slot:slot+24] = bytes(24)
+        n, cap, ref = unpack_from("<IIQ", post[1], slot+8)
+        require(n == cap == 4 and ref == ((len(pre[4]) + index*128) << 20 | 4), "invalid kit pointer")
+        donor, = [i for i in range(0, len(pre[1]), 24) if pre[1][i:i+4] == u32(OLD_ID)]
+        ptr, = unpack_from("<Q", pre[1], donor+16)
+        stock_outfits = pre[ptr & 0xfffff][ptr >> 20:(ptr >> 20)+128]
+        new_outfits = post[4][ref >> 20:(ref >> 20) + 128]
+        variants = []
+        for i in range(0, 128, 32):
+            a, b = stock_outfits[i:i+32], new_outfits[i:i+32]
+            require(a[:4] == b[:4] and a[8:] == b[8:], "outfit selector, flags or scale changed")
+            variants.append(b[4:8])
+
+        kit, = root.rglob(bird + ".zkit")
+        stream = kit.parent
+        fragment = (stream/(rig+".zft")).read_bytes()
+        check_rsc(fragment)
+        require(fragment.count(rig.encode())==2, "wrong fragment")
+        require(kit.read_bytes().count(u32(rig_id))==2,
+                "fragment links missing")
+        pages = kit_pages(kit.read_bytes())
+        components = pages[0xF795E8BA]
+        part_ids = {components[i:i+4] for i in range(0, len(components), 88)}
+        mesh_keys = {}
+        for part in PARTS:
+            stem = f"{bird}_{part}_00"
+            ids = subprocess.check_output([tool, "hash", "name64",
+                *(stem+lod for lod in LODS)]).splitlines()
+            row = drawables[int(ids[0],16)]
+            mesh_keys[int(ids[0],16)] = part
+            require(row[32:56] == b"".join(u64(int(k,16)) for k in ids), "bad LOD links")
+            albedo = u64(colors["feather" if part == "feather" else "body"])
+            for lod in LODS:
+                layer = stream.parent / "06-lod" / "addon"
+                source = layer if lod != "+hi" and layer.is_dir() else stream
+                data = (source / (stem+lod+".zdd")).read_bytes()
+                check_rsc(data)
+                keyaddr = unpack_from("<Q", data, 0x30)[0] - 0x50000000 + 16
+                require(data[keyaddr:keyaddr+4] in part_ids and data.count(albedo) == 1
+                        and (stem+".#dr").encode() in data, "mesh or material link broken")
+        verify_outfits(pages, variants, mesh_keys, colors)
+    require(restored == pre[1], "stock kit changed")
+    print(f"PASS {count} species, {count*9} drawables, {count*3} textures, stock records intact")
 
 
 if __name__ == "__main__":

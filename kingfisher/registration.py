@@ -12,7 +12,8 @@ import subprocess
 
 from PIL import Image, ImageStat
 import table_delta
-from textures import ALBEDOS, TARGET_ALBEDOS
+from textures import layers
+from flock import EXTRA
 
 DONOR = "crb_sparrow_house_m_00"
 BIRD = "crb_kingfisher_m_00"
@@ -102,22 +103,32 @@ def extend_last_block(data, block, addition):
     data[end:end] = addition
 
 
-def add_ped(data):
+# ID, model, population, discovery and native scale for compatible rigs.
+STREAM_BASES = {
+    DONOR: (OLD_ID, OLD_MODEL, 0xA65F5AC3, 0x8B81E831, 1.),
+    "crb_robin_american_m_00": (0x98DAA3B7, 0x4AA229ACA02A13CB, 0x1981F959, 0xF2913183, 1.38),
+}
+
+
+def add_ped(data, index, model, identity, fragment, discovery, population, scale, source):
     # Append to the existing 384-byte per-model array. 0x93124EBD (+16)
     # identifies the independent skeleton. Preserve the locomotion type.
     root, n, capacity = unpack_from("<QHH", data, 0x30)
-    require((root, n, capacity) == (2, 2714, 2714), "wrong metapeds layout")
+    require((root, n, capacity) == (2, 2714+index, 2714+index), "wrong metapeds layout")
     rows = [data[i:i+384] for i in range(0x40, 0x40 + n*384, 384)]
-    row, = [r for r in rows if r[:8] == u64(OLD_MODEL)]
-    require(row[8:24] == pack("<IIQ", OLD_ID, OLD_ID, OLD_MODEL) and
-            row[372:376] == u32(0xA65F5AC3), "unexpected donor identity")
-    require(row[184:188] == u32(0x8B81E831), "unexpected sparrow discovery label")
-    require(all(r[:8] != u64(NEW_MODEL) and r[8:12] != u32(NEW_ID)
-                and r[184:188] != u32(DISCOVERY_ID)
-                and r[372:376] != u32(POOL_KEY) for r in rows), "duplicate ped")
-    pack_into("<QIIQ", row, 0, NEW_MODEL, NEW_ID, NEW_ID, RIG_MODEL)
-    pack_into("<I", row, 184, DISCOVERY_ID)
-    pack_into("<I", row, 372, POOL_KEY)
+    base_id, base_model, key, label, base_scale = STREAM_BASES[source]
+    row, = [r for r in rows if r[:8] == u64(base_model)]
+    require(row[8:24] == pack("<IIQ", base_id, base_id, base_model) and
+            row[372:376] == u32(key), "unexpected donor identity")
+    require(row[184:188] == u32(label), "unexpected native discovery label")
+    require(all(r[:8] != u64(model) and r[8:12] != u32(identity)
+                and r[184:188] != u32(discovery)
+                and r[372:376] != u32(population) for r in rows), "duplicate ped")
+    pack_into("<QIIQ", row, 0, model, identity, identity, fragment)
+    pack_into("<I", row, 184, discovery)
+    pack_into("<I", row, 372, population)
+    require(row[316:324] == pack("<ff", base_scale, .05), "unexpected scale and variation")
+    pack_into("<f", row, 316, scale)
     extend_last_block(data, 2, row)
     pack_into("<HH", data, 0x38, n+1, n+1)
 
@@ -133,8 +144,8 @@ def kit_slot(data, key):
     raise ValueError("full kit map")
 
 
-def add_kit_definition(data, outfits):
-    old, addr = kit_slot(data, OLD_ID), kit_slot(data, NEW_ID)
+def add_kit_definition(data, outfits, identity, index):
+    old, addr = kit_slot(data, OLD_ID), kit_slot(data, identity)
     require(data[addr:addr+24] == bytes(24) and data[old:old+4] == u32(OLD_ID),
             "kit key collision or missing donor")
     n, cap, ptr = unpack_from("<IIQ", data, old+8)
@@ -146,8 +157,8 @@ def add_kit_definition(data, outfits):
         pack_into("<I", rows, i*32+4, outfits[key])
     tail_size, = unpack_from("<I", data, 60)
     extend_last_block(data, 4, rows)
-    pack_into("<IIIIQ", data, addr, NEW_ID, 0, n, cap, (tail_size << 20) | 4)
-    pack_into("<I", data, 0x18054, 2717)
+    pack_into("<IIIIQ", data, addr, identity, 0, n, cap, (tail_size << 20) | 4)
+    pack_into("<I", data, 0x18054, 2717 + index)
 
 
 def catalog_slot(data, start, stride, key):
@@ -206,67 +217,93 @@ def build(args):
         require(len(values) == len(labels), "unexpected vicerpf id output")
         return dict(zip(labels, (int(x, 16) for x in values)))
 
-    names = [f"{n}_{p}_00{l}" for n in [DONOR, BIRD] for p in PARTS for l in LODS]
-    name64 = ids("name64", names)
-    new = ids("joaat", [f"{BIRD}_{p}_0{i}" for p in PARTS for i in range(3)] +
-              [f"{BIRD}_{label}" for label in ["kit0", "kit1", "kit2", "default"]])
-    outfits = dict(zip(OUTFIT_IDS, list(new.values())[-4:]))
-    add_ped(tables["data/metapeds.zmt"])
-    add_kit_definition(tables["data/kitped_definitions.zmt"], outfits)
-    kit = run("cat", "--loose", game / "packs.rpf" / KIT)
-    check_rsc(kit)
-    require(sha256(kit[16:]).hexdigest() ==
-            "62b1299747ac418a1a2dd3430f66a282e46ffe7f48eb551c2bd853c58b8219ca",
-            "wrong kit version")
-    require(ids("name64",[RIG])[RIG]==RIG_MODEL and ids("joaat",[RIG])[RIG]==RIG_ID,
-            "unexpected fragment hash")
-    # The kit has two fragment tags. Only the new kit follows the new rig.
-    kit = replace_exact(kit,u32(OLD_ID),u32(RIG_ID),2)
-    for i, (old, target) in enumerate(outfits.items()):
-        kit = replace_exact(kit, u32(old), u32(target), 2 if i == 0 else 1)
-    for name, target in TARGET_ALBEDOS.items():
-        slot = name.split("_")[0]
-        variation = 1 if name == "body_female" else 0
-        source, texture_name, _ = ALBEDOS[name]
-        require(int(run("hash", "name64", texture_name), 16) == target, "texture name mismatch")
-        with Image.open(args.model / (source + ".png")) as image:
-            rgb = [round(x) for x in ImageStat.Stat(image.convert("RGB")).mean]
-        add_asset(tables["models/metaped_textures_c.zmt"], SOURCE_ALBEDOS[slot][variation],
-                  target, rgb=rgb)
-    for slot, textures in SOURCE_ALBEDOS.items():
-        for texture, name in zip(textures, KIT_ALBEDOS[slot], strict=True):
-            kit = replace_exact(kit, u64(texture), u64(TARGET_ALBEDOS[name]),
-                                2 if slot == "body" else 1)
-
     outputs = {}
-    stage = args.model / "packed"
-    for part in PARTS:
-        old, target = f"{DONOR}_{part}_00", f"{BIRD}_{part}_00"
-        slot = "feather" if part == "feather" else "body"
-        lods = [u64(name64[x+"+lo"]) + u64(name64[x+"+hi"]) for x in (old, target)]
-        add_asset(tables["models/metapeds_c.zmt"], name64[old], name64[target], lods=lods)
-        kit = replace_exact(kit, u64(name64[old]), u64(name64[target]), 3)
-        for i, key in enumerate(SOURCE_PARTS[part]):
-            kit = replace_exact(kit, u32(key), u32(new[f"{BIRD}_{part}_0{i}"]), 2)
-        for lod in LODS:
-            suffix = lod + ".zdd"
-            data = (stage / "stream" / (target + suffix)).read_bytes()
-            check_rsc(data)
-            label = (old + ".#dr").encode()
-            data = replace_exact(data, label, (target + ".#dr").encode().ljust(len(label), b"\0"), 1)
-            data = replace_exact(data, u32(SOURCE_PARTS[part][0]), u32(new[target]), 1)
-            data = replace_exact(data, u64(SOURCE_ALBEDOS[slot][0]), u64(TARGET_ALBEDOS[slot]), 1)
-            require(DONOR.encode() not in data, "residual donor model name")
-            outputs[Path("stream") / (target + suffix)] = data
+    for index, spec in enumerate((None, *EXTRA)):
+        if spec:
+            directory = args.model.parent / "flock"
+            bird, identity, model = spec.stem, spec.model_id, spec.model
+            rig, rig_id, fragment = spec.rig, spec.rig_id, spec.rig_model
+            discovery, population, scale = spec.discovery_id, spec.population, spec.scale
+            expected = [spec.discovery, "gbw_" + spec.code + "_population", spec.motion, "display"]
+            require(list(ids("joaat", expected).values()) == [discovery, population, spec.dictionary, 0x17D82A47],
+                    "unexpected guide, population or animation hash")
+        else:
+            directory = args.model
+            bird, identity, model = BIRD, NEW_ID, NEW_MODEL
+            rig, rig_id, fragment = RIG, RIG_ID, RIG_MODEL
+            discovery, population, scale = DISCOVERY_ID, POOL_KEY, 1.
+        source_model = spec.drawable_source if spec else DONOR
+        source_colors = ({"body": 0x03234F1184B6C338, "feather": 0x3B61E7F07332CE93}
+                         if source_model == "crb_robin_american_m_00"
+                         else {k: v[0] for k, v in SOURCE_ALBEDOS.items()})
+        source_keys = ids("joaat", [f"{source_model}_{p}_00" for p in PARTS])
+        textures = layers(spec)
+        keys = {role: layer[2] for role, layer in textures.items()}
+        names = [f"{n}_{p}_00{l}" for n in [DONOR, bird] for p in PARTS for l in LODS]
+        if source_model != DONOR:
+            names.extend(f"{source_model}_{p}_00{l}" for p in PARTS for l in LODS)
+        name64 = ids("name64", names)
+        new = ids("joaat", [f"{bird}_{p}_0{i}" for p in PARTS for i in range(3)] +
+                  [f"{bird}_{label}" for label in ["kit0", "kit1", "kit2", "default"]])
+        outfits = dict(zip(OUTFIT_IDS, list(new.values())[-4:]))
+        require(ids("name64", [bird])[bird] == model and ids("joaat", [bird])[bird] == identity,
+                "unexpected bird identity")
+        add_ped(tables["data/metapeds.zmt"], index, model, identity, fragment, discovery, population, scale, source_model)
+        add_kit_definition(tables["data/kitped_definitions.zmt"], outfits, identity, index)
+        kit = run("cat", "--loose", game / "packs.rpf" / KIT)
+        check_rsc(kit)
+        require(sha256(kit[16:]).hexdigest() ==
+                "62b1299747ac418a1a2dd3430f66a282e46ffe7f48eb551c2bd853c58b8219ca",
+                "wrong kit version")
+        require(ids("name64",[rig])[rig]==fragment and ids("joaat",[rig])[rig]==rig_id,
+                "unexpected fragment hash")
+        skeleton = (directory / (rig + ".zft")).read_bytes()
+        check_rsc(skeleton)
+        require(source_model.encode() not in skeleton and skeleton.count(rig.encode()) == 2, "wrong fragment")
+        outputs[Path("stream") / (rig + ".zft")] = skeleton
+        # The two kit fragment tags must match the model's skeleton.
+        kit = replace_exact(kit,u32(OLD_ID),u32(rig_id),2)
+        for i, (old, target) in enumerate(outfits.items()):
+            kit = replace_exact(kit, u32(old), u32(target), 2 if i == 0 else 1)
+        for name, target in keys.items():
+            slot = name.split("_")[0]
+            variation = 1 if name == "body_female" else 0
+            source, texture_name, _ = textures[name]
+            require(int(run("hash", "name64", texture_name), 16) == target, "texture name mismatch")
+            with Image.open(directory / (source + ".png")) as image:
+                rgb = [round(x) for x in ImageStat.Stat(image.convert("RGB")).mean]
+            add_asset(tables["models/metaped_textures_c.zmt"], SOURCE_ALBEDOS[slot][variation],
+                      target, rgb=rgb)
+        for slot, originals in SOURCE_ALBEDOS.items():
+            for texture, name in zip(originals, KIT_ALBEDOS[slot], strict=True):
+                kit = replace_exact(kit, u64(texture), u64(keys[name]),
+                                    2 if slot == "body" else 1)
 
-    outputs[Path("stream") / (BIRD + ".zkit")] = kit
+        stage = directory / "packed"
+        for part in PARTS:
+            old, target = f"{DONOR}_{part}_00", f"{bird}_{part}_00"
+            slot = "feather" if part == "feather" else "body"
+            native = f"{source_model}_{part}_00"
+            lods = [u64(name64[x+"+lo"]) + u64(name64[x+"+hi"]) for x in (native, target)]
+            add_asset(tables["models/metapeds_c.zmt"], name64[native], name64[target], lods=lods)
+            kit = replace_exact(kit, u64(name64[old]), u64(name64[target]), 3)
+            for i, key in enumerate(SOURCE_PARTS[part]):
+                kit = replace_exact(kit, u32(key), u32(new[f"{bird}_{part}_0{i}"]), 2)
+            for lod in LODS:
+                suffix = lod + ".zdd"
+                data = (stage / "stream" / (target + suffix)).read_bytes()
+                check_rsc(data)
+                label = (native + ".#dr").encode()
+                data = replace_exact(data, label, (target + ".#dr").encode().ljust(len(label), b"\0"), 1)
+                data = replace_exact(data, u32(source_keys[native]), u32(new[target]), 1)
+                data = replace_exact(data, u64(source_colors[slot]), u64(keys[slot]), 1)
+                require(source_model.encode() not in data, "residual donor model name")
+                outputs[Path("stream") / (target + suffix)] = data
+
+        outputs[Path("stream") / (bird + ".zkit")] = kit
     for key, data in tables.items():
         outputs[Path("platform") / BASE / key] = seal(data)
-    skeleton = (args.model/(RIG+".zft")).read_bytes()
-    check_rsc(skeleton)
-    require(DONOR.encode() not in skeleton and skeleton.count(RIG.encode())==2, "wrong fragment")
-    outputs[Path("stream")/(RIG+".zft")]=skeleton
-    require(len(outputs) == 15, "incomplete output")
+    require(len(outputs) == 15 + 11*len(EXTRA), "incomplete output")
     if out.exists():
         require(all(f.relative_to(out) in outputs for f in out.rglob("*") if f.is_file()),
                 "unexpected files in registration staging folder")
@@ -275,7 +312,7 @@ def build(args):
         require(p.resolve().is_relative_to(out) and not p.is_symlink(), "unsafe output path")
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
-    print(f"Built {BIRD}: 1 new model, 4 outfits, 9 drawables, 3 independent albedo IDs.")
+    print(f"Built {len(EXTRA)+1} species with separate outfits, drawables and albedos.")
 
 
 if __name__ == "__main__":

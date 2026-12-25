@@ -9,16 +9,21 @@ static unsigned clockMs;
 static void* testFiber;
 static bool menuReady;
 static bool slotReady;
+static bool colorReady,providerLost;
+static void* colorObserver;
+static vise_event_fn readback;
 static unsigned char* fixture;
 static unsigned char* birdRecord;
 using Pools=kf::HeronPools;
 using Def=kf::BirdDefinition;
 static constexpr unsigned shared=std::size(Pools::targets);
 static_assert(shared==10);
-static Def::Record sparrowDef{};
+static Def::Record sparrowDef{},robinDef{},movedRobin{};
+static const Def::Record* liveRobin=&robinDef;
 static uint64_t existingModel{};
 static const uint64_t* stockLookup(uint32_t key) {
     if(key==Def::sparrow) return &sparrowDef.name;
+    if(key==Def::robin) return liveRobin?&liveRobin->name:nullptr;
     return key==Def::king && existingModel ? &existingModel : nullptr;
 }
 static Def::Lookup resolveBird=stockLookup;
@@ -64,6 +69,9 @@ static void makeRunnerImage() {
     sparrowDef.key=sparrowDef.identity=Def::sparrow;
     sparrowDef.name=Def::houseModel;
     sparrowDef.settings[74]=53;
+    robinDef.key=robinDef.identity=Def::robin;
+    robinDef.name=Def::robinModel;
+    robinDef.settings[74]=81;
     put(page(HeronPools::registry),addr(pop.registry));
     put(pop.registry+0x20,addr(pop.slots));
     put(pop.registry+0x38,addr(pop.pairs));
@@ -144,7 +152,30 @@ int main(int argc,char**argv) {
         printf("%.*s\n",int(s.len),s.data);
         if(std::string_view(s.data,s.len).starts_with("Kingfisher: bird pools 10/10")) population.logged=true;
         if(std::string_view(s.data,s.len)=="Kingfisher: VISE debug menu ready") menuReady=true;
-        if(std::string_view(s.data,s.len).ends_with("spawn TLS slot 23 (Vodka)")) slotReady=true;
+        if(std::string_view(s.data,s.len).find("spawn TLS slot 23 (Vodka) pid=")!=std::string_view::npos) slotReady=true;
+        if(std::string_view(s.data,s.len)=="Kingfisher: plumage mask=FFF provider=serving") colorReady=true;
+        if(std::string_view(s.data,s.len)=="Kingfisher: plumage mask=FFF provider=offline") providerLost=true;
+    };
+    a.subscribe_event=[](void*,vise_str_view_t name,vise_event_fn fn,void* user,vise_handle_t* out) {
+        assert(std::string_view(name.data,name.len)=="gbw:plumage");
+        colorObserver=user;readback=fn;*out={5,1};return vise_status_t(VISE_OK);
+    };
+    a.read_log=[](void*,uint64_t after,vise_log_line_fn fn,void* user,uint64_t* last) {
+        static constexpr const char* log[]={
+            R"([vise-textures] swapped the chunk table of data\ttdb\peds\ttdb_peds_2_3.ttpf)",
+            R"([vise-textures] served the keys of data\ttdb\peds\ttdb_peds_2_3.ttpf)",
+            "[vise-textures] unloaded cleanly",
+            "[vise-textures] standby: no .dgtex texture files in mods/textures (nothing hooked)"};
+        *last=clockMs>=12000?4:2;
+        for(auto i=after;i<*last;++i) fn(user,i+1,VISE_LOG_INFO,game::view(log[i]));
+        return vise_status_t(VISE_OK);
+    };
+    a.emit_event=[](void*,vise_str_view_t name,vise_str_view_t payload,uint32_t) {
+        if(std::string_view(name.data,name.len)=="gbw:pool") {
+            assert(std::string_view(payload.data,payload.len)==(clockMs>=12000?"0":"1"));
+            readback(colorObserver,game::view("gbw:plumage"),game::view("\"FFF\""));
+        }
+        return vise_status_t(VISE_OK);
     };
     a.invoke_native=dispatch;
     a.register_hook=[](void*,const vise_hook_desc_v1* d,vise_handle_t* out){
@@ -181,6 +212,7 @@ int main(int argc,char**argv) {
     population.verify(false);
     existingModel=0;
     Pools test{};
+    liveRobin=nullptr;
     population.stock[3].members[0].weight=2.f;
     test.update(0);
     assert(!test.verified && !test.failures);
@@ -193,25 +225,48 @@ int main(int argc,char**argv) {
     population.reject=false;
     test.update(4000);
     population.verify(true);
+    assert(!Def::blackbirdReady() && !resolveBird(kf::species[2].key));
+    assert(resolveBird(Def::king) && resolveBird(kf::species[1].key) && resolveBird(kf::species[3].key));
+    const auto firstSlot=population.slots[0];
+    liveRobin=&robinDef;
+    test.update(6000);
+    assert(Def::blackbirdReady() && population.slots[0]==firstSlot);
     assert(resolveBird(Def::sparrow)==&sparrowDef.name && sparrowDef.name==Def::houseModel);
     assert(!resolveBird(0xfeed));
+    for(auto& b:kf::species) assert(resolveBird(b.key) && *resolveBird(b.key)==b.hash);
+    const auto* blackbird=reinterpret_cast<const Def::Record*>(uintptr_t(resolveBird(kf::species[2].key))-8);
+    assert(blackbird->settings[74]==81 && blackbird->name==kf::species[2].hash);
+    assert(resolveBird(Def::robin)==&robinDef.name && robinDef.name==Def::robinModel);
     auto* resolved=resolveBird(Def::king);
     assert(resolved && *resolved==kf::model);
     auto* copy=reinterpret_cast<const Def::Record*>(uintptr_t(resolved)-8);
     assert(copy->identity==Def::king && copy->key==Def::king && copy->settings[74]==53);
     auto original=population.slots[0];
-    test.update(6000);
+    movedRobin=robinDef;movedRobin.settings[74]=82;
+    liveRobin=&movedRobin;
+    assert(!Def::blackbirdReady() && !resolveBird(kf::species[2].key));
+    test.update(8000);
     assert(test.verified==shared && population.slots[0]==original);
+    assert(Def::blackbirdReady() && blackbird->settings[74]==81);
+    const auto* moved=reinterpret_cast<const Def::Record*>(uintptr_t(resolveBird(kf::species[2].key))-8);
+    assert(moved->settings[74]==82);
+    liveRobin=nullptr;
+    test.update(10000);
+    assert(!Def::blackbirdReady() && resolveBird(Def::king));
+    liveRobin=&robinDef;
+    test.update(12000);
+    assert(Def::blackbirdReady() && population.slots[0]==original);
+    puts("PASS delayed robin, replacement, disappearance, recovery and preserved live snapshots");
     Pools other{};
-    other.update(6000);
+    other.update(12000);
     assert(other.verified==shared);
     other.restore();
     population.verify(true);
     assert(test.count(Pools::small)==13 && resolveBird(Def::sparrow)==&sparrowDef.name);
     population.slots[0]=uintptr_t(&population.stock[0]);
-    test.update(8000);
+    test.update(14000);
     population.verify(true);
-    test.update(10500);
+    test.update(16500);
     assert(test.verified==shared);
     population.verify(true);
     test.restore();
@@ -236,6 +291,8 @@ int main(int argc,char**argv) {
     auto scale=[](){float f;memcpy(&f,birdRecord+0x1cc,4);return f;};
     assert(scale()==1.f);
     assert(population.logged);
+    assert(colorReady && providerLost);
+    puts("PASS compiled ASI accepts current pool events and marks retained maps after VISE standby");
     assert(resolveBird(Def::king) && *resolveBird(Def::king)==kf::model);
     population.verify(true);
     assert(kf::t.initialScale>=.5f && kf::t.initialScale<=1.1f && kf::t.fishScale>0 && kf::t.fishScale<.5f);

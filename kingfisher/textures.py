@@ -1,6 +1,7 @@
 """Pinned VISE 0.9.5 texture names for the 1.0.2.1 ped pool."""
 from pathlib import Path
 import sys
+from flock import EXTRA
 
 STORE = "data/ttdb/peds/ttdb_peds_2_3.ttpf"
 TEMPLATE = 0x01D1771379AAC256  # BC7 sRGB, 512 square, 8 mips, mode 4.
@@ -14,6 +15,19 @@ ALBEDOS = {
         ("feather", "crb_kingfisher_m_00_feather_c0_000_ab", 26285, 0xFFF95CC73673841A),
     )
 }
+def layers(bird):
+    if bird is None:
+        return {k: ALBEDOS[k] for k in ("body", "body_female", "feather")}
+    rows = {}
+    for role, (index, key) in zip(("body", "body_female", "feather"), bird.layers, strict=True):
+        stem = ALBEDOS[role][0].replace("kingfisher", bird.code)
+        rows[role] = stem, f"{stem}_{index}", key
+    return rows
+
+
+for bird in EXTRA:
+    for role, value in layers(bird).items():
+        ALBEDOS[bird.code + "_" + role] = value
 TARGET_ALBEDOS = {role: row[2] for role, row in ALBEDOS.items()}
 TEXTURES = {role: f"textures/Kingfisher/{role}.dgtex" for role in ALBEDOS}
 
@@ -54,7 +68,7 @@ def build_textures(game, images, out):
     pool = ttpf.read_pool_directory(game / STORE)
     record = pool["records"][pool["index_of"][TEMPLATE]]
     for role, (stem, name, key) in ALBEDOS.items():
-        png = images / (stem + ".png")
+        png = (images if stem.startswith("crb_kingfisher_") else images.parent / "flock") / (stem + ".png")
         with Image.open(png) as im:
             if im.size != (512, 512) or im.mode != "RGBA":
                 raise ValueError(f"Expected 512x512 RGBA: {png}")

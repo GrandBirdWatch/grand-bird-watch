@@ -1,4 +1,4 @@
-"""Append a species to the native story discovery lists on GTA VI 1.0.2.1."""
+"""Append all Grand Bird Watch species to the two story discovery lists."""
 import argparse
 from hashlib import sha256
 from pathlib import Path
@@ -8,8 +8,14 @@ import xml.etree.ElementTree as ET
 
 import table_delta
 from deploy import COLLECTION, STATS
+from flock import EXTRA
 from registration import DISCOVERY, DISCOVERY_ID, require, seal, u32
 from verify_registration import blocks
+
+STOCK_COUNT = 60
+DISCOVERIES = [DISCOVERY, *(bird.discovery for bird in EXTRA)]
+DISCOVERY_IDS = [DISCOVERY_ID, *(bird.discovery_id for bird in EXTRA)]
+TOTAL = STOCK_COUNT + len(DISCOVERIES)
 
 
 def birds(xml):
@@ -23,10 +29,12 @@ def append_collection(original):
             "e93f817707885e50a17d2b2974b421a64e97f373a292d9e3ad13e36e70eae05b",
             "unexpected discovery collection")
     names = birds(original)
-    require(len(names) == 60 and DISCOVERY.encode() not in original, "unexpected bird list")
+    require(len(names) == STOCK_COUNT and all(label.encode() not in original for label in DISCOVERIES),
+            "unexpected bird list")
     last = f"        <Item>{names[-1]}</Item>\r\n".encode()
     require(original.count(last) == 1, "ambiguous last bird")
-    return original.replace(last, last + f"        <Item>{DISCOVERY}</Item>\r\n".encode())
+    added = b"".join(f"        <Item>{label}</Item>\r\n".encode() for label in DISCOVERIES)
+    return original.replace(last, last + added)
 
 
 def append_stats(original, ids):
@@ -38,15 +46,16 @@ def append_stats(original, ids):
     pages = blocks(original)
     old = b"".join(map(u32, ids))
     shared = pages[46]
-    require(len(ids) == 60 and shared.count(old) == 1 and u32(DISCOVERY_ID) not in shared,
+    require(len(ids) == STOCK_COUNT and shared.count(old) == 1 and
+            all(u32(key) not in shared for key in DISCOVERY_IDS),
             "story and discovery list differ or bird already present")
-    descriptor = pack("<QHHI", (shared.index(old) << 20) | 46, 60, 60, 0)
+    descriptor = pack("<QHHI", (shared.index(old) << 20) | 46, STOCK_COUNT, STOCK_COUNT, 0)
     require(pages[22].count(descriptor) == original.count(descriptor) == 1,
             "expected a single story bird array")
     pos = original.index(descriptor)
     data = bytearray(original)
-    pack_into("<QHH", data, pos, (len(shared) << 20) | 46, 61, 61)
-    extra = old + u32(DISCOVERY_ID)
+    pack_into("<QHH", data, pos, (len(shared) << 20) | 46, TOTAL, TOTAL)
+    extra = old + b"".join(map(u32, DISCOVERY_IDS))
     size = len(shared) + len(extra)
     old_span = (len(shared)+15) & ~15
     span = (size+15) & ~15
@@ -65,7 +74,8 @@ def verify_stats(original, result, ids):
     ref, n, capacity = unpack_from("<QHH", after[22], 8048)
     page = after[ref & 0xfffff]
     offset = ref >> 20
-    require(n == capacity == len(ids) == 61 and page[:offset] == before[46] and
+    require(n == capacity == len(ids) == TOTAL and ids[STOCK_COUNT:] == DISCOVERY_IDS and
+            page[:offset] == before[46] and
             page[offset:] == b"".join(map(u32, ids)), "invalid story bird list")
     require(before[22][:8048] == after[22][:8048] and before[22][8060:] == after[22][8060:],
             "unexpected changes to story categories")
@@ -87,20 +97,20 @@ def build(game, tool, names, out):
     stats = run("cat", game / "pack/story000/story000.rpf/data/metadata/progression/stats_story000.zmt")
     collection = append_collection(original)
     labels = birds(collection)
-    require(labels == birds(original) + [DISCOVERY], "stock bird order changed")
+    require(labels == birds(original) + DISCOVERIES, "stock bird order changed")
     ids = [int(value, 16) for value in subprocess.check_output(
         [tool, "hash", "joaat", *labels]).splitlines()]
-    require(len(set(ids)) == 61 and ids[-1] == DISCOVERY_ID and
+    require(len(set(ids)) == TOTAL and ids[STOCK_COUNT:] == DISCOVERY_IDS and
             ids[labels.index("discoverable_name_sparrow_house")] == 0x8B81E831,
             "duplicate or invalid discovery labels")
-    updated = append_stats(stats, ids[:-1])
+    updated = append_stats(stats, ids[:STOCK_COUNT])
     verify_stats(stats, updated, ids)
     table_delta.remember(original)
     table_delta.remember(stats)
     write(COLLECTION, collection)
     write(STATS, updated)
 
-    print("PASS native bird collections and story stats: 60 original entries + Common Kingfisher")
+    print(f"PASS native bird collections and story stats: {STOCK_COUNT} original entries + {len(DISCOVERIES)} new")
 
 
 if __name__ == "__main__":

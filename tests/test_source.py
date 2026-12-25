@@ -1,13 +1,20 @@
 """Portable source checks. The only tracked binaries are the recordings and README poster."""
 from pathlib import Path
 import ast
+from hashlib import sha256
+from struct import pack
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "kingfisher"))
+from flock import EXTRA
+import progress_card as grid
+
 POSTER = "docs/art/grand-bird-watch-poster-v3.png"
 
 
@@ -24,9 +31,15 @@ class Source(unittest.TestCase):
             subprocess.run([sys.executable, "-B", ROOT / "kingfisher/runtime/call.py",
                             "--inc", folder / "call.inc",
                             "--preview", folder / "preview/kingfisher-call.wav"], check=True)
-            for asset in ("XC476785.md", "XC758306.md", "preview/kingfisher-call.wav",
+            for asset in ("XC1180530.md", "XC1136970.md", "preview/blackbird-song.wav", "preview/blackbird-alarm.wav",
+                          "XC815589.md", "preview/nightjar-call.wav", "XC476785.md", "XC758306.md", "preview/kingfisher-call.wav",
                           "preview/kingfisher-sing.wav", "call.inc"):
                 self.assertTrue((folder / asset).is_file(), asset)
+
+            for kind, source in [("song", "XC1180530"), ("alarm", "XC1136970")]:
+                preview = (folder / f"preview/blackbird-{kind}.wav").read_bytes()
+                self.assertEqual(preview, (ROOT / f"kingfisher/runtime/{source}.wav").read_bytes())
+                self.assertIn(sha256(preview).hexdigest(), (folder / f"{source}.md").read_text("utf-8"))
 
     def test_sources(self):
         for p in (ROOT / "kingfisher").rglob("*.py"):
@@ -42,27 +55,64 @@ class Source(unittest.TestCase):
         self.assertIn('#include "version.inc"', plugin)
         self.assertIn('"Grand Bird Watch",projectVersion', plugin)
 
+    def test_plumage_keys_are_exact_and_match_menu_order(self):
+        from textures import TARGET_ALBEDOS
+        code = (ROOT / "kingfisher/KingfisherPlumage.luau").read_text(encoding="utf8")
+        self.assertEqual(re.findall(r'"([A-F0-9]{16})"', code),
+                         [f"{key:016X}" for key in TARGET_ALBEDOS.values()])
+        self.assertEqual(len(TARGET_ALBEDOS), 12)
+
     def test_grid_description(self):
-        folder = ROOT / "kingfisher"
-        script = (folder / "KingfisherGrid.luau").read_text(encoding="utf8")
-        card = (folder / "progress_card.py").read_text(encoding="utf8")
-        label = re.search(r'^DESCRIPTION = "([A-Z_]+)"', card, re.M)[1]
-        self.assertIn("(desc, DESCRIPTION, 1)", card)
-        self.assertIn("(last.upper(), DISCOVERY.upper(), 1)", card)
-        # Same JOAAT key used by the game's DescriptionLabel field.
-        h = 0
-        for byte in label.lower().encode("ascii"):
-            h = ((h + byte) * 1025) & 0xffffffff
-            h ^= h >> 6
-        h = (h * 9) & 0xffffffff
-        h = ((h ^ (h >> 11)) * 32769) & 0xffffffff
-        self.assertNotEqual(h, 0x2EB683EA)
-        self.assertIn(f"local DESCRIPTION = 0x{h:08X}", script)
-        for lang, name in (("ZH", "普通翠鸟"), ("EN", "Common Kingfisher")):
-            text = re.search(rf'^local {lang} = "(.+)"', script, re.M)[1]
-            self.assertIn(name, text)
-            self.assertGreater(len(text), len(name))
-            self.assertLessEqual(len(text.encode("utf8")), 255)
+        script = (ROOT / "kingfisher/KingfisherGrid.luau").read_text(encoding="utf8")
+        rows = re.findall(
+            r'code = "(\w+)", description = 0x([A-F0-9]+),\s+name = "(\w+)",\s+'
+            r'zh = "([^"]+)",\s+en = "([^"]+)"', script)
+        codes = ["kingfisher", "nightheron", "blackbird", "nightjar"]
+        self.assertEqual([r[0] for r in rows], codes)
+        self.assertEqual([c.code for c in grid.CARDS], codes)
+        names = [("普通翠鸟", "Common Kingfisher"), *((b.chinese, b.english) for b in EXTRA)]
+        photos = ["5d98ec369243f54e", "2d05a8a63dc48189", "217de04c046c6392", "28341599271ebd9e"]
+        ids = {0x2EB683EA, *(b.discovery_id for b in EXTRA)}
+        self.assertEqual(len(ids), len(codes))
+        for card, row, pair, photo in zip(grid.CARDS, rows, names, photos, strict=True):
+            code, description, name, zh, en = row
+            with self.subTest(bird=code):
+                # The text label and the discovery title have distinct JOAAT keys.
+                h = 0
+                for byte in card.description.lower().encode("ascii"):
+                    h = ((h + byte) * 1025) & 0xffffffff
+                    h ^= h >> 6
+                h = (h * 9) & 0xffffffff
+                h = ((h ^ (h >> 11)) * 32769) & 0xffffffff
+                self.assertEqual(h, int(description, 16))
+                self.assertNotIn(h, ids)
+                ids.add(h)
+                self.assertEqual(card.thumbnail.lower(), name)
+                self.assertIn(f'{name} = "0x{photo}"', script)
+                for text, title in zip((zh, en), pair):
+                    self.assertIn(title, text)
+                    self.assertGreater(len(text), len(title))
+                    self.assertLessEqual(len(text.encode("utf8")), 255)
+
+    def test_grid_preserves_stock_and_matches_each_discovery(self):
+        stock = [f"test_{i}" for i in range(59)] + ["discoverable_name_cockatoo_yellowcrested"]
+        discoveries = ["discoverable_name_kingfisher_common", *(b.discovery for b in EXTRA)]
+
+        def row(label, photo, description):
+            return (pack("<QQ", 2, 3) + grid.field(label) * 2 + grid.field(label.upper()) +
+                    grid.field(photo) + grid.field(description) + b"\xff" * 8)
+
+        head = grid.field("animals_birds") + row(stock[-1], "GRID_SML_L_ANML_COCKATOO_YELLOWCRESTED",
+                                               "PROG_DISC_ANIMALS_COCKATOO_YELLOWCRESTED_DESC")
+        tail = b"\xff" * 4 + grid.field("animals_sealife")
+        source = head + tail
+        more = b"".join(row(name, card.thumbnail, card.description)
+                        for name, card in zip(discoveries, grid.CARDS, strict=True))
+        with patch.object(grid, "DATASET_SHA", sha256(source).hexdigest()):
+            self.assertEqual(grid.append_cards(source, stock, discoveries), head + more + tail)
+            for bad in (discoveries[:-1], discoveries[:3] + [stock[-1]], [discoveries[0]] * 4):
+                with self.assertRaises(ValueError):
+                    grid.append_cards(source, stock, bad)
 
     def test_tracked_tree(self):
         if not (ROOT / ".git").exists():
@@ -71,9 +121,9 @@ class Source(unittest.TestCase):
         for name in filter(None, paths):
             path = ROOT / name
             self.assertNotIn(Path(name).parts[0], ("build", "dist", ".venv", "output"))
-            if name in (POSTER, "kingfisher/runtime/XC476785.wav", "kingfisher/runtime/XC758306.wav"):
+            if name in (POSTER, "kingfisher/runtime/XC1180530.wav", "kingfisher/runtime/XC1136970.wav", "kingfisher/runtime/XC815589.wav", "kingfisher/runtime/XC476785.wav", "kingfisher/runtime/XC758306.wav"):
                 continue
-            self.assertIn(path.suffix, ("", ".cpp", ".h", ".py", ".ps1", ".luau", ".txt", ".md", ".yml", ".cmd"))
+            self.assertIn(path.suffix, ("", ".cpp", ".h", ".py", ".ps1", ".luau", ".txt", ".md", ".yml", ".cmd", ".html"))
             self.assertNotIn(b"\x00", path.read_bytes())
 
 
