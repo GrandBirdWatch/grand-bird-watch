@@ -4,7 +4,7 @@ from struct import pack_into
 import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'kingfisher/model'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/model'))
 try:
     import numpy as np
     import nested_lod as lod

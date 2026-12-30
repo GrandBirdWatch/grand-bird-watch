@@ -4,13 +4,15 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import posixpath
+import re
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kingfisher"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import manage as k
 
 
@@ -293,11 +295,19 @@ class Installer(unittest.TestCase):
         with ZipFile(output) as launcher:
             self.assertFalse(any(n.startswith(("package/", "mods/", "plugins/", "scripts/"))
                                  for n in launcher.namelist()))
-            credits = {f"kingfisher/runtime/{p.stem.split('-')[0]}.md"
-                       for p in (archive.ROOT / "kingfisher/runtime").glob("XC*.wav")}
-            for name in credits | {"VERSION", "LICENSE", "THIRD_PARTY.md", "kingfisher/grid10/LICENSE-VISE.txt",
-                                   "kingfisher/phone/GBW-Glyphs-OFL.txt", "kingfisher/phone/FontSources.md"}:
+            credits = {p.with_name(p.stem.split("-")[0] + ".md").relative_to(archive.ROOT).as_posix()
+                       for p in (archive.ROOT / "assets/audio").glob("*/XC*.wav")}
+            for name in credits | {"VERSION", "LICENSE", "THIRD_PARTY.md", "src/progress/LICENSE-VISE.txt",
+                                   "assets/fonts/GBW-Glyphs-OFL.txt", "assets/fonts/FontSources.md"}:
                 self.assertEqual(launcher.read(name), (archive.ROOT / name).read_bytes())
+            names = set(launcher.namelist())
+            self.assertTrue({"README.md", "README.zh-CN.md", "docs/FieldTest.zh-CN.md"} <= names)
+            for name in names:
+                if name.endswith(".md"):
+                    for link in re.findall(r"\]\(([^)]+)\)", launcher.read(name).decode("utf-8")):
+                        if not link.startswith(("#", "https://", "http://")):
+                            target = posixpath.join(posixpath.dirname(name), link.split("#")[0])
+                            self.assertIn(posixpath.normpath(target), names, name)
 
     def test_offline_zip_installs_without_table_cache(self):
         from installer import build as archive

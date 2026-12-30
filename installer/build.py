@@ -7,7 +7,7 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-sys.path.insert(0, str(ROOT / "kingfisher"))
+sys.path.insert(0, str(ROOT / "tools"))
 import manage as k
 
 PYTHON_SHA256 = "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
@@ -24,10 +24,8 @@ def assemble(output, runtime, package=None):
     }
     for name in ("manage.py", "deploy.py", "textures.py", "table_delta.py", "flock.py"):
         files[f"app/{name}"] = k.ROOT / name
-    for name in k.NOTICES:
-        files[name] = ROOT / name
-
-    for name in ("docs/FieldTest.zh-CN.md", "docs/MotionReferences.zh-CN.md"):
+    version = files["VERSION"].read_text().strip()
+    for name in (*k.NOTICES, *k.GUIDES, f"docs/releases/v{version}.md"):
         files[name] = ROOT / name
 
     payload = {}

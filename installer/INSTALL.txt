@@ -17,7 +17,7 @@ launcher directory. Replace both example directories and the build path.
 $tool = '.\Install Grand Bird Watch.cmd'
 $runner = 'D:\VODKA'
 $game = 'D:\Games\GTA VI'
-$package = 'D:\Birds\dist\Kingfisher'
+$package = 'D:\Birds\dist\Grand-Bird-Watch'
 
 & $tool check-deps --runner $runner
 & $tool check --runner $runner --game $game

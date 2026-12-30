@@ -2,7 +2,7 @@
 from pathlib import Path
 import unittest
 
-from kingfisher.phone.grid_status import grid_status
+from src.phone.grid_status import grid_status
 
 
 class GridSession(unittest.TestCase):

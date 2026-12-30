@@ -252,7 +252,8 @@ only while resting on a confirmed perch with an empty bill. Ground idle,
 hunting hover, plunge, carrying prey and feeding are silent.
 
 Both edited excerpts use [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
-The package includes credits and edit details in `XC476785.md` and `XC758306.md`.
+The package includes credits and edit details in [XC476785.md](../assets/audio/kingfisher/XC476785.md)
+and [XC758306.md](../assets/audio/kingfisher/XC758306.md).
 One shared XAudio2 voice plays a rapid burst of 2–4 recorded whistles
 at takeoff or on first hearing a flying bird. The burst lasts 535–1090 ms.
 Landing or diving cuts it short. Perched phrases remain 14–26 seconds

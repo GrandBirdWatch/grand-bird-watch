@@ -53,11 +53,11 @@
 
 | 实录与署名 | 原片截取区间 | 成品时长 |
 | --- | --- | --- |
-| [上海动物园 XC1180530](../kingfisher/runtime/XC1180530.md) | 0.00–4.90 秒 | 4.9 秒 |
-| [昆明宝丰湿地 XC1172794](../kingfisher/runtime/XC1172794.md) | 42.26–44.76 秒 | 2.5 秒 |
-| [上海松江 XC1174967](../kingfisher/runtime/XC1174967.md) | 7.90–11.50 秒 | 3.6 秒 |
-| [上海闵行 XC1104727](../kingfisher/runtime/XC1104727.md) | 36.77–42.07 秒 | 5.3 秒 |
-| [上海海湾森林公园 XC1136970 警戒](../kingfisher/runtime/XC1136970.md) | 95.10–96.80、60.18–61.58、77.60–78.70 秒 | 1.7、1.4、1.1 秒 |
+| [上海动物园 XC1180530](../assets/audio/blackbird/XC1180530.md) | 0.00–4.90 秒 | 4.9 秒 |
+| [昆明宝丰湿地 XC1172794](../assets/audio/blackbird/XC1172794.md) | 42.26–44.76 秒 | 2.5 秒 |
+| [上海松江 XC1174967](../assets/audio/blackbird/XC1174967.md) | 7.90–11.50 秒 | 3.6 秒 |
+| [上海闵行 XC1104727](../assets/audio/blackbird/XC1104727.md) | 36.77–42.07 秒 | 5.3 秒 |
+| [上海海湾森林公园 XC1136970 警戒](../assets/audio/blackbird/XC1136970.md) | 95.10–96.80、60.18–61.58、77.60–78.70 秒 | 1.7、1.4、1.1 秒 |
 
 录音均为薄顺奇的乌鸫实录，采用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)。原始文件保存在本地 `revision/audio/` 和 `blackbird-variation/`。打包的只有选用片段和相应署名。
 
@@ -107,7 +107,7 @@
 - **乌鸫 · Pull Earthworm**　[Anton Porsche，Amselmännchen Futtersuche](https://commons.wikimedia.org/wiki/File:Amselm%C3%A4nnchen_Futtersuche.webm)。取欧乌鸫草地觅食 2.88–3.80 秒，原片 71–94 帧对应动画 36–91 帧。下探、抬头和短促甩头按原片节奏制作。原鸟已衔虫，草遮住喙尖，没有拍到完整拔出或吞食。接触土面、蚯蚓离土和仰头吞下由手工补齐。动画第 57 帧含住，65 帧完全离土，102–118 帧收入口中。虫体为独立网格，通过动画时间和逐帧喙尖坐标定位。一个场景共用一条取食道具，调试预览优先。
 - **乌鸫 · 拔虫复核**　另下载 [NaIzletuSi ™，卢布尔雅那植物园 2022-06-08，CC BY 3.0](https://commons.wikimedia.org/wiki/File:2022-06-08_LJUBLJANA_Botani%C4%8Dni_vrt_PASSERIFORMES_Turdus_merula_KOS.webm) 的 1080p 实拍核对提拉。原片 13.020 秒喙抵地表，13.087–13.153 秒探到最低，13.187 秒起回拉，13.287 秒虫体明显离地，随后向侧面甩动。模型 0.95 秒到最低、1.083 秒完全离土，最低点停留略短。原鸟喙中已有多条虫，无法确认本次新拔出几条。模型只表现一条。
 - **夜鹭 · Fishing Strike**　[Marc Plomp，Volwassen kwak](https://commons.wikimedia.org/wiki/File:Volwassen_kwak-4961834.webm)。同种成鸟在 10.36–10.52 秒肩部保持平稳，迅速压低喙尖，定睛至 10.96 秒后略回抬。动画在 0.28–0.44 秒压喙并停至 0.74 秒。视频没有拍到刺水，0.86 秒后的前伸、展翼平衡和回收是原创衔接。脚固定，喙尖在第 60 帧到达最低点。没有生成鱼或判定捕获。
-- **乌鸫 · 鸣唱与警戒**　[Larske，Turdus merula singing](https://commons.wikimedia.org/wiki/File:Turdus_merula_singing.webm) 第 2.15–3.75 秒用于核对抬头姿态与张喙幅度。发声节奏来自薄顺奇在上海录制的本种[鸣唱 XC1180530](../kingfisher/runtime/XC1180530.md)，连续 4.9 秒。按每帧 800 个采样点分析哨音能量，驱动下颌，保留音间停顿。受惊起飞播放[警戒 XC1136970](../kingfisher/runtime/XC1136970.md) 的四声短叫，连续 1.7 秒。两段均为原速实录，随声源方位移动，125 米处淡出。
+- **乌鸫 · 鸣唱与警戒**　[Larske，Turdus merula singing](https://commons.wikimedia.org/wiki/File:Turdus_merula_singing.webm) 第 2.15–3.75 秒用于核对抬头姿态与张喙幅度。发声节奏来自薄顺奇在上海录制的本种[鸣唱 XC1180530](../assets/audio/blackbird/XC1180530.md)，连续 4.9 秒。按每帧 800 个采样点分析哨音能量，驱动下颌，保留音间停顿。受惊起飞播放[警戒 XC1136970](../assets/audio/blackbird/XC1136970.md) 的四声短叫，连续 1.7 秒。两段均为原速实录，随声源方位移动，125 米处淡出。
 - **普通夜鹰 · Wing Lift**　[Marc Plomp / Stichting Natuurbeelden，Nachtzwaluw op tak of prikkeldraad](https://www.openbeelden.nl/media/720999)。参考同属欧洲夜鹰 19.40–21.40 秒。前 0.4 秒收拢的翼尖下沉，头略低。接着 0.8 秒两次短促提翼，尾部反向下压。最后 0.8 秒翼尖先落，尾羽稍后收回。原片的木桩挡住部分翼尖，模型第二次提翼幅度偏大。结尾平滑衔接起始姿势。
 
 ## 习性依据
@@ -120,7 +120,7 @@
 
 白天从 06:00 至 18:00，未受惊的夜鹰低头闭眼，循环播放 4 秒的呼吸动作。游戏原有的小型鸟没有独立眼睑关节，夜鹰的两套外观分别用于睁眼和闭眼，因此没有另分雌雄。模型预览文件名中的 `_f_` 对应闭眼状态。
 
-夜鸣采用赵天天在南京录制的[普通夜鹰野外实录 XC815589](https://xeno-canto.org/815589)，连续取 1.750–6.850 秒。保留 11 声、停顿、18 声的节奏。按实拍保留贴地的身体和稳定的头眼，录音能量峰值驱动 29 次白喉鼓动和小幅开喙。[剪辑和授权说明](../kingfisher/runtime/XC815589.md)。
+夜鸣采用赵天天在南京录制的[普通夜鹰野外实录 XC815589](https://xeno-canto.org/815589)，连续取 1.750–6.850 秒。保留 11 声、停顿、18 声的节奏。按实拍保留贴地的身体和稳定的头眼，录音能量峰值驱动 29 次白喉鼓动和小幅开喙。[剪辑和授权说明](../assets/audio/nightjar/XC815589.md)。
 
 鸣叫姿势参照 `yeying.mp4` 第 2–10 秒。按第 118 帧（从零计，3.93 秒）的眼心约 (627, 315)、上喙尖约 (724, 311) 估算，眼喙连线向上约 2.4°。模型在首声前抬头 12.8°，末声结束后回位。发声期间头部保持固定，下颌先打开，白喉约晚一帧鼓起。按录音时间取 60 Hz 动画第 291 帧（4.85 秒）作为张口特写，下颌相对闭口旋转约 9.1°。两段素材各自计时，原视频有运动模糊，无法直接读出下颌角度。嘴角延伸到眼下的部分主要靠纹理表现，实际打开的是前段。
 游戏时间 18–20 时和 05–06 时鸣叫较密，近处每组 1–3 段，连续起鸣间隔约 7–11 秒，组间约 26–59 秒。其他夜间时段起鸣间隔约 70–160 秒。飞行或扫描等待可能延后起鸣。附近没有夜鹰时从水平距离 95–230 米的活动点选远处声源。近、远共用一条声道，避免叠加。190 米后加速衰减，250 米外静音。实际可听距离受环境声音和设备音量影响。**Day Sleep** 和 **Night Call** 可忽略时段单独查看。
@@ -136,11 +136,11 @@
 在项目根目录完成本地构建后运行以下命令。第一条也由构建流程自动执行，任一检查点偏差大于喙尾横距的 1.5% 会中断构建。第二条按同一套骨骼动作离线生成三栏动图，各栏独立取景。
 
 ```powershell
-python -B kingfisher/species/proportions.py
-python -B kingfisher/species/preview.py
-python -B kingfisher/species/nightjar_preview.py
-python -B kingfisher/species/static_review.py --source build/field-references/refine/verified
-python -B kingfisher/species/nightjar_still.py --source build/field-references/refine/verified --reference build/field-references/revision/yeying.mp4
+python -B tools/species/proportions.py
+python -B tools/species/preview.py
+python -B tools/species/nightjar_preview.py
+python -B tools/species/static_review.py --source build/field-references/refine/verified
+python -B tools/species/nightjar_still.py --source build/field-references/refine/verified --reference build/field-references/revision/yeying.mp4
 ```
 
 最后两条命令使用本地参考库和离线编译目录，输出到 `dist/GBW-Static-Review`。在对照页选择普通夜鹰可查看张口特写、实拍并排图和独立姿态 GLB。单独运行最后一条时可省略 `--reference`，仅渲染模型。

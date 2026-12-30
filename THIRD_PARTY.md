@@ -4,7 +4,7 @@
 
 [ViceGarage v0.6.0, src/app.luau](https://github.com/vicegarage/vicegarage/blob/v0.6.0/src/app.luau)
 by ViceGarage (2026), [MIT](https://github.com/vicegarage/vicegarage/blob/v0.6.0/LICENSE).
-`kingfisher/KingfisherBirdID.luau` retains the license and adapts the two-hand
+`src/scripts/BirdID.luau` retains the license and adapts the two-hand
 phone display, render target lifecycle, button suppression, keyboard bindings,
 text fitting, app tile and launch polling. The app uses the runner's VISE
 UI kit, [phone_app.screen_pixels](https://github.com/letilav0/VISE/blob/v1.1.0/scripts/lib/phone_app.luau)
@@ -15,17 +15,17 @@ derived from [ACDevkit/Kerosene](https://github.com/ACDevkit/Kerosene) under the
 ## Phone fonts
 
 The supplemental Bird ID glyph atlas uses subsets of Noto Sans Medium
-and Noto Sans CJK SC Medium under the [SIL Open Font License 1.1](kingfisher/phone/GBW-Glyphs-OFL.txt).
-Keep that notice with copies of the atlas. [Font sources and versions](kingfisher/phone/FontSources.md)
+and Noto Sans CJK SC Medium under the [SIL Open Font License 1.1](assets/fonts/GBW-Glyphs-OFL.txt).
+Keep that notice with copies of the atlas. [Font sources and versions](assets/fonts/FontSources.md)
 identify both typefaces. The game supplies the native HUD and menu fonts.
 
 ## VISE
 
-The Bird ID Home companion in `kingfisher/phone/GBWHome15.cpp` adapts the phone binding lookup and UI lock protocol from [VISE 1.1.0 game_ui.cpp](https://github.com/letilav0/VISE/blob/v1.1.0/core/src/game_ui.cpp). The [VISE MIT license](kingfisher/grid10/LICENSE-VISE.txt) covers this code.
+The Bird ID Home companion in `src/phone/GBWHome15.cpp` adapts the phone binding lookup and UI lock protocol from [VISE 1.1.0 game_ui.cpp](https://github.com/letilav0/VISE/blob/v1.1.0/core/src/game_ui.cpp). The [VISE MIT license](src/progress/LICENSE-VISE.txt) covers this code.
 
-The native Progress companion in `kingfisher/grid10` uses the [VISE 1.1.0 SDK](https://github.com/letilav0/VISE/tree/v1.1.0/sdk/include) and selected [VISE 1.2.0 stream helpers](https://github.com/letilav0/VISE/tree/v1.2.0/plugins/vise-vfs/src). The original license is in `kingfisher/grid10/LICENSE-VISE.txt`.
+The native Progress companion in `src/progress` uses the [VISE 1.1.0 SDK](https://github.com/letilav0/VISE/tree/v1.1.0/sdk/include) and selected [VISE 1.2.0 stream helpers](https://github.com/letilav0/VISE/tree/v1.2.0/plugins/vise-vfs/src). The original license is in `src/progress/LICENSE-VISE.txt`.
 
-The VISE interfaces and TLS mapping in common/BirdTls.h reference [VISE 0.9.5](https://github.com/letilav0/VISE/tree/v0.9.5) and [ViceHook](https://github.com/ACDevkit/ViceHook).
+The VISE interfaces and TLS mapping in src/common/BirdTls.h reference [VISE 0.9.5](https://github.com/letilav0/VISE/tree/v0.9.5) and [ViceHook](https://github.com/ACDevkit/ViceHook).
 
 MIT License
 
@@ -55,15 +55,15 @@ SOFTWARE.
 
 ## Native signatures
 
-The typed subset in common/Bindings.h adapts ScriptHook VI NativeDB signatures
+The typed subset in src/common/Bindings.h adapts ScriptHook VI NativeDB signatures
 from [modpapi/scripthook-vi](https://github.com/modpapi/scripthook-vi) via the
 0.13 SDK under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 The wrappers use VISE native catalog identifiers.
 
 ## Field recordings
 
-[XC476785](kingfisher/runtime/XC476785.md) © Marie-Lan Taÿ Pamart and
-[XC758306](kingfisher/runtime/XC758306.md) © Jairam Vijayan. The WAV excerpts
+[XC476785](assets/audio/kingfisher/XC476785.md) © Marie-Lan Taÿ Pamart and
+[XC758306](assets/audio/kingfisher/XC758306.md) © Jairam Vijayan. The WAV excerpts
 and embedded edits remain under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 The linked notes document sources, edits, dates and original checksums. Retain
 these notes with the recordings. No endorsement is implied.
@@ -81,8 +81,8 @@ content is outside the project's software license. Keep local builds private.
 
 ## Grey Nightjar
 
-[XC815589 by Tiantian Zhao 赵天天](https://xeno-canto.org/815589), Nanjing, 2023. [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Noncommercial use only. [Edits and credit](kingfisher/runtime/XC815589.md).
+[XC815589 by Tiantian Zhao 赵天天](https://xeno-canto.org/815589), Nanjing, 2023. [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Noncommercial use only. [Edits and credit](assets/audio/nightjar/XC815589.md).
 
 ## Chinese Blackbird field recordings
 
-Chinese Blackbird recordings © Bo Shunqi 薄顺奇. Songs include [Shanghai Zoo XC1180530](kingfisher/runtime/XC1180530.md), [Kunming XC1172794](kingfisher/runtime/XC1172794.md), [Songjiang XC1174967](kingfisher/runtime/XC1174967.md) and [Minhang XC1104727](kingfisher/runtime/XC1104727.md). The three alarm excerpts come from [Haiwan Forest Park XC1136970](kingfisher/runtime/XC1136970.md). Each credit links to the original recording and documents the cuts, fades and normalization. These excerpts and their audiovisual adaptations are licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Noncommercial use only.
+Chinese Blackbird recordings © Bo Shunqi 薄顺奇. Songs include [Shanghai Zoo XC1180530](assets/audio/blackbird/XC1180530.md), [Kunming XC1172794](assets/audio/blackbird/XC1172794.md), [Songjiang XC1174967](assets/audio/blackbird/XC1174967.md) and [Minhang XC1104727](assets/audio/blackbird/XC1104727.md). The three alarm excerpts come from [Haiwan Forest Park XC1136970](assets/audio/blackbird/XC1136970.md). Each credit links to the original recording and documents the cuts, fades and normalization. These excerpts and their audiovisual adaptations are licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Noncommercial use only.

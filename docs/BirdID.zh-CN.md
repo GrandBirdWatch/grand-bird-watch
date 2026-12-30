@@ -39,7 +39,7 @@
 - PID 57048 的第 19 版先创建标记 233734，返回手机桌面后仍保留，直到抵达或离开才回收。离线使用第 19 版实物复现。第 20 版区分临时预览、静态追踪和动态追踪。只有按下三角后才保留追踪，开始日志附有 `mode=fixed` 或 `mode=live`。
 - 观鸟页的四项入口依次为鸟类调试、生境地图、手机 APP、模组维护。维护仅放日志和单模组重载。羽色、图鉴与活动规律跟随鸟种状态。标准版把生成测试和动作预览分开。地图与鸟类共享选中的鸟种。
 - Tequila 版本的 `KingfisherMenu20` 校验原控制器、手机和分组的代际，在原生 `kingfisher_debug` 页内注册新导航。保留维护和手机的原始控件及回调。原来的导航留作后备。新菜单的 `roots=4 rows=60` 与旧组件的 `roots=2` 含义不同，必须分别核对当次页号和代际。
-- 调试菜单依照 VISE 字库使用能显示的等义词，部分繁体字或整套文字缺失时使用可用语种。Tequila 旧控制器的外层简介没有独立更新接口。各项说明由新页面单独提供。可执行 `python -B kingfisher/phone/test_glyph20.py` 复核支持范围，`python -B kingfisher/phone/build_menu20.py` 以两种实际布局复核菜单与旧组件并存、连续开关和回收。
+- 调试菜单依照 VISE 字库使用能显示的等义词，部分繁体字或整套文字缺失时使用可用语种。Tequila 旧控制器的外层简介没有独立更新接口。各项说明由新页面单独提供。可执行 `python -B src/phone/test_glyph20.py` 复核支持范围，`python -B src/phone/build_menu20.py` 以两种实际布局复核菜单与旧组件并存、连续开关和回收。
 
 ## 第 19 版的停止追踪与按键
 
@@ -54,7 +54,7 @@
 
 原版 60 个图鉴鸟名及 7 个图鉴外鸟名通过 `VISE::_GET_TEXT_LABEL` 直接读取。新增四鸟的名称和简介写入 GBW 自有的八个文本键。未开手机也维护这些键，图鉴照片仍由原有提供者持有。第 18 版的原生 HUD 直接使用返回、取消、详情和停止追踪的游戏键。第 20 版为两种追踪各注册独立的原生提示。其他提示用 `gameui.text_key` 注册，应用退出时只释放自己的动态键。
 
-Tequila 使用 VISE 1.1 的补字服务。标准版 VISE 0.9.5 仅在缺字时通过手机的原生贴图接口补画字符，见[字形来源与验证](../kingfisher/phone/FontSources.md)。地图、图鉴和原生按键提示都由游戏绘制。
+Tequila 使用 VISE 1.1 的补字服务。标准版 VISE 0.9.5 仅在缺字时通过手机的原生贴图接口补画字符，见[字形来源与验证](../assets/fonts/FontSources.md)。地图、图鉴和原生按键提示都由游戏绘制。
 
 Tequila 沿用第 17 版菜单防闪组件及当前分组。第 18 版只改观鸟页。VISE 1.1 无法原位更改列表选项和外层介绍。简中保留原列表。其他语言的五个列表由原生菜单在各自页末注册并转发给原回调，保留已有选择。外层介绍和无法匹配的诊断消息保留原文。标准版在菜单关闭后更新固定选项。
 
@@ -64,7 +64,7 @@ Tequila 沿用第 17 版菜单防闪组件及当前分组。第 18 版只改观�
 
 [来自 ViceGarage v0.6.0 的手机代码](https://github.com/vicegarage/vicegarage/blob/v0.6.0/src/app.luau) 保留了 MIT 许可。参考文件 SHA-256 为 `c1e7e9653604c7d81687ef8ddd33181735882c6011d974644af7e230e7412a85`。脚本复用持机判断、690 × 1206 渲染目标、按键与文字布局，加入绑定回读、通话让出和超时清理。桌面使用已有的 512 × 512 乌鸫图。Tequila 的 800 × 533 翠鸟照片按水平 UV 0.166875–0.833125 居中显示。
 
-VISE 1.1.0 使用 `_POOL_SNAPSHOT` 和 `_POOL_SNAPSHOT_AT`。前台每帧最多读 64 个槽位，跨帧重新取快照，按完整 16 字节句柄去重。前台完成一轮后间隔 0.22 秒再采样。后台每 0.08 秒最多取 32 个槽位，完成一轮后间隔 0.9 秒。旧版 VISE 缺少该接口时，按 `Kingfisher.cpp` 的 `nearby` 读取游戏返回的附近实体，限于游戏实际返回的名单。两条路径均过滤死亡、濒死、越界、非有限坐标和未知模型。
+VISE 1.1.0 使用 `_POOL_SNAPSHOT` 和 `_POOL_SNAPSHOT_AT`。前台每帧最多读 64 个槽位，跨帧重新取快照，按完整 16 字节句柄去重。前台完成一轮后间隔 0.22 秒再采样。后台每 0.08 秒最多取 32 个槽位，完成一轮后间隔 0.9 秒。旧版 VISE 缺少该接口时，按 `src/runtime/GrandBirdWatch.cpp` 的 `nearby` 读取游戏返回的附近实体，限于游戏实际返回的名单。两条路径均过滤死亡、濒死、越界、非有限坐标和未知模型。
 
 本机 Tequila Native 0.8.2（构建 dc9231d5cbbd-20261229012030）保留 `0.8.0-alpha.10+tequila.5` 的控制器、500 米查找菜单和原羽色服务。第 7 版新增 `scripts/KingfisherBirdID_App7.luau` 和 `plugins/GBWCalls7.asi`，保留第 6 版的 100 个文件。VISE 1.1.0 的 `phone_app_add_impl` 对同名 `gbw_birdid` 复用图标编号，`api_phone_app_poll` 每次取走一次启动请求。宿主按文件名有序遍历 `watched`。第 7 版排在 `KingfisherBirdID_Buttons6.luau`、`KingfisherBirdID_Calls5.luau`、`KingfisherBirdID_Display4.luau`、`KingfisherBirdID_v3.luau` 前，先取走启动请求。标准包只交付一份 `KingfisherBirdID.luau`。
 
@@ -191,31 +191,36 @@ PID 39380，日志第 7462–7541 行先出现夜鹰栖息鸣声，手机尚未�
 
 ### 离线回归与只读检查
 
-标准版按[构建说明](Development.md#build-and-test)准备 VISE 0.9.5 源码与依赖。另将 `$luau` 指向本机 Luau CLI，`$zig` 指向 Zig 0.14.1。可在没有游戏会话时运行以下检查。
+标准版按[构建说明](Development.md#build-and-test)准备 VISE 0.9.5 源码与依赖。另将 `$luau` 指向本机 Luau CLI，`$zig` 指向 Zig 0.14.1。在源码仓库根目录运行以下检查，无需游戏会话。`check_ui.py` 默认读取 `src/scripts/BirdID.luau`，标准版安装后使用 `scripts/KingfisherBirdID.luau`。
 
 ```powershell
 python -B tests/regression.py
-python -B -X utf8 kingfisher/phone/check_ui.py --luau "$luau"
-python -B kingfisher/phone/build_home.py --standard --zig "$zig"
-python -I -B -X utf8 kingfisher/phone/locale_hashes.py --check
+python -B -X utf8 src/phone/check_ui.py --luau "$luau"
+python -B src/phone/build_home.py --standard --zig "$zig"
+python -I -B -X utf8 src/phone/locale_hashes.py --check
 ```
 
-下列检查仅适用于保留了旧控制器、两代菜单组件、播放事件样本和 VISE 1.1.0 SDK 的 Tequila Native 维护工作区。公开源码包不含这些本机输入。模拟宿主在独立测试进程中核对组件，脚本测试回放鸣声事件。`--preview` 在工作区演练交接，`--check` 只读检查匹配版本的当前会话。`$runner` 指向该专用适配包所在的外置目录。
+下列检查仅适用于保留了旧控制器、两代菜单组件、播放事件样本、VISE 1.1.0 和 1.2.0 SDK 的 Tequila Native 维护工作区。公开源码包不含这些本机输入。模拟宿主在独立测试进程中核对组件。`--preview` 在工作区生成候选包并演练交接。已有匹配的过渡包和最终包时，可改用 `--rehearse` 复测交接。
 
 ```powershell
-python -B kingfisher/phone/build_menu.py --zig "$zig"
-python -B kingfisher/phone/build_home.py --zig "$zig"
-python -I -B -X utf8 kingfisher/phone/build_menu17.py --zig "$zig"
-python -I -B -X utf8 kingfisher/phone/build_locale18.py --zig "$zig"
-python -I -B -X utf8 kingfisher/phone/build_menu20.py --zig "$zig"
-python -I -B -X utf8 kingfisher/phone/test_glyph20.py --zig "$zig"
-python -I -B -X utf8 kingfisher/phone/tequila_update.py --preview
-python -B -X utf8 kingfisher/phone/check_ui.py --luau "$luau" --script "$runner/scripts/KingfisherBirdID_App000000000020.luau" --voice-event build/birdid/voice7/event.hex --lib "$runner/scripts/lib" --mods "$runner/mods"
-python -B -X utf8 kingfisher/phone/build_sections.py
-python -B -X utf8 kingfisher/phone/build_sections10.py
-python -I -B -X utf8 kingfisher/grid10/build.py
-python -I -B -X utf8 kingfisher/grid10/check_grid.py --root $runner --installed
-python -I -B -X utf8 kingfisher/phone/tequila_update.py --check
+python -B src/phone/build_menu.py --zig "$zig"
+python -B src/phone/build_home.py --zig "$zig"
+python -I -B -X utf8 src/progress/build.py --zig "$zig"
+python -B -X utf8 src/phone/build_sections.py --zig "$zig"
+python -B -X utf8 src/phone/build_sections10.py --zig "$zig"
+python -I -B -X utf8 src/phone/build_menu17.py --zig "$zig"
+python -I -B -X utf8 src/phone/build_locale18.py --zig "$zig"
+python -I -B -X utf8 src/phone/build_menu20.py --zig "$zig"
+python -I -B -X utf8 src/phone/test_glyph20.py --zig "$zig"
+python -I -B -X utf8 src/phone/tequila_update.py --preview
+```
+
+核对已安装的第 20 版时，将 `$runner` 指向该专用适配包所在的外置目录。脚本测试在本机回放鸣声事件，`--installed` 检查外置文件，`--check` 只读检查匹配版本的当前会话。
+
+```powershell
+python -B -X utf8 src/phone/check_ui.py --luau "$luau" --script "$runner/scripts/KingfisherBirdID_App000000000020.luau" --voice-event build/birdid/voice7/event.hex --lib "$runner/scripts/lib" --mods "$runner/mods"
+python -I -B -X utf8 src/progress/check_grid.py --root $runner --installed
+python -I -B -X utf8 src/phone/tequila_update.py --check
 ```
 
 测试按 `metapeds.zmt` 的 0x40 起点、384 字节行宽、行首模型号、行内 +184 发现标签和 `discoverablecollections.meta` 的顺序交叉核对。模拟界面使用真实 VISE 字体、绘图、输入和手机区域模块。日志中带 `scanner=20` 的 `tile registered` 对应手机服务接收，`tracking_map=true` 只说明地图模块已加载。`home slot` 对应桌面可用项回读，`launch` 对应点击。只有 `display bound` 表明持机目标的编号与提交值吻合。`clipped display drawn` 单独记录备用通道。`scan ready` 对应首轮扫描结束，`result bird` 和 `clipped result bird` 分别对应两条通道的选中结果。`tracking started` 和 `tracking stopped` 记录追踪开始和结束。`display closed` 记录原因、阶段、帧数和渲染目标。日志不能替代画面验收。

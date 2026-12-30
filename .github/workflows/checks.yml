@@ -13,6 +13,6 @@ jobs:
         with:
           python-version: '3.12'
       - run: 'python -B -m pip install --only-binary=:all: -r requirements.txt'
-      - run: ./kingfisher/Prepare-ViseSource.ps1
+      - run: ./tools/Prepare-ViseSource.ps1
         shell: pwsh
       - run: python -B tests/regression.py

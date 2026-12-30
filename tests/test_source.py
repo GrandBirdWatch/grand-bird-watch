@@ -11,21 +11,38 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "kingfisher"))
+sys.path.insert(0, str(ROOT / "tools"))
 from flock import BLACKBIRD_ALARMS, BLACKBIRD_SONGS, BLACKBIRD_WALKS, EXTRA, motion_files
 import progress_card as grid
 
 POSTER = "docs/art/grand-bird-watch-poster-v3.png"
-GLYPHS = "kingfisher/phone/gbw_glyphs_18_f7539447.png"
+GLYPHS = "assets/fonts/gbw_glyphs_18_f7539447.png"
 
 
 class Source(unittest.TestCase):
+    def test_script_install_names(self):
+        import manage
+        scripts = ROOT / "src/scripts"
+        expected = {
+            "scripts/KingfisherBirdID.luau": "BirdID.luau",
+            "scripts/KingfisherGrid.luau": "BirdGuide.luau",
+            "scripts/KingfisherPerches.luau": "Perches.luau",
+            "scripts/KingfisherPlumage.luau": "Plumage.luau",
+        }
+        self.assertEqual({p.name for p in scripts.glob("*.luau")}, set(expected.values()))
+        self.assertEqual({n for n in manage.ALL if n.endswith(".luau")}, set(expected))
+        records = {dest: sha256((scripts / name).read_bytes()).hexdigest() for dest, name in expected.items()}
+        manage.verify_scripts(records)
+        for dest in expected:
+            with self.subTest(dest=dest), self.assertRaisesRegex(ValueError, dest):
+                manage.verify_scripts({**records, dest: "wrong script"})
+
     def test_language_tables(self):
-        from phone.locale_hashes import generate, GROUPS
-        source = (ROOT / "kingfisher/KingfisherBirdID.luau").read_text("utf8")
+        from src.phone.locale_hashes import generate, GROUPS
+        source = (ROOT / "src/scripts/BirdID.luau").read_text("utf8")
         hashes = generate()
         self.assertIn(hashes["hash.luau"], source)
-        self.assertEqual(hashes["Language18.h"], (ROOT / "kingfisher/phone/Language18.h").read_text("utf8"))
+        self.assertEqual(hashes["Language18.h"], (ROOT / "src/phone/Language18.h").read_text("utf8"))
         self.assertIn('pcall(vise.native.call,"0x397CA033246E825A","->u32")', source)
         self.assertNotIn('sparrow == "麻雀"', source)
         labels = source.split("local L = { codes=", 1)[1].split("\n}}", 1)[0]
@@ -71,12 +88,12 @@ class Source(unittest.TestCase):
     def test_recordings(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
-            subprocess.run([sys.executable, "-B", ROOT / "kingfisher/runtime/call.py",
+            subprocess.run([sys.executable, "-B", ROOT / "tools/runtime/call.py",
                             "--inc", folder / "call.inc",
                             "--preview", folder / "preview/kingfisher-call.wav"], check=True)
-            for asset in ("XC1180530.md", "XC1136970.md", "preview/blackbird-song.wav", "preview/blackbird-alarm.wav",
-                          "XC815589.md", "preview/nightjar-call.wav", "XC476785.md", "XC758306.md", "preview/kingfisher-call.wav",
-                          "preview/kingfisher-sing.wav", "call.inc"):
+            self.assertFalse(list(folder.glob("XC*.md")))
+            for asset in ("preview/blackbird-song.wav", "preview/blackbird-alarm.wav", "preview/nightjar-call.wav",
+                          "preview/kingfisher-call.wav", "preview/kingfisher-sing.wav", "call.inc"):
                 self.assertTrue((folder / asset).is_file(), asset)
 
             clips = dict(zip(("song", "song-kunming", "song-songjiang", "song-minhang",
@@ -84,8 +101,8 @@ class Source(unittest.TestCase):
             seen = set()
             for kind, source in clips.items():
                 preview = (folder / f"preview/blackbird-{kind}.wav").read_bytes()
-                self.assertEqual(preview, (ROOT / f"kingfisher/runtime/{source}.wav").read_bytes())
-                credit = (folder / (source.split("-")[0]+".md")).read_text("utf-8")
+                self.assertEqual(preview, (ROOT / f"assets/audio/blackbird/{source}.wav").read_bytes())
+                credit = (ROOT / "assets/audio/blackbird" / (source.split("-")[0]+".md")).read_text("utf-8")
                 self.assertIn(sha256(preview).hexdigest(), credit)
                 self.assertIn("Turdus mandarinus", credit)
                 self.assertNotIn(preview, seen)
@@ -100,29 +117,30 @@ class Source(unittest.TestCase):
         self.assertEqual(sum(n.endswith("_walk.zcd") for n in current), len(BLACKBIRD_WALKS))
 
     def test_sources(self):
-        for p in (ROOT / "kingfisher").rglob("*.py"):
-            ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
+        for folder in ("src", "tools", "installer"):
+            for p in (ROOT / folder).rglob("*.py"):
+                ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
         version = (ROOT / "VERSION").read_text().strip()
         self.assertRegex(version, r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
         for name in ("README.md", "README.zh-CN.md"):
             self.assertIn(version, (ROOT / name).read_text(encoding="utf-8").splitlines()[0])
-        builder = (ROOT / "kingfisher/runtime/build.ps1").read_text(encoding="utf-8")
+        builder = (ROOT / "src/runtime/build.ps1").read_text(encoding="utf-8")
         self.assertIn("$root/VERSION", builder)
         self.assertIn('$work/version.inc', builder)
-        plugin = (ROOT / "kingfisher/runtime/Kingfisher.cpp").read_text(encoding="utf-8")
+        plugin = (ROOT / "src/runtime/GrandBirdWatch.cpp").read_text(encoding="utf-8")
         self.assertIn('#include "version.inc"', plugin)
         self.assertIn('"Grand Bird Watch",projectVersion', plugin)
 
     def test_plumage_keys_are_exact_and_match_menu_order(self):
         from textures import TARGET_ALBEDOS
-        code = (ROOT / "kingfisher/KingfisherPlumage.luau").read_text(encoding="utf8")
+        code = (ROOT / "src/scripts/Plumage.luau").read_text(encoding="utf8")
         self.assertEqual(re.findall(r'"([A-F0-9]{16})"', code),
                          [f"{key:016X}" for key in TARGET_ALBEDOS.values()])
         self.assertEqual(len(TARGET_ALBEDOS), 12)
 
     def test_grid_description(self):
-        script = (ROOT / "kingfisher/KingfisherGrid.luau").read_text(encoding="utf8")
-        phone = (ROOT / "kingfisher/KingfisherBirdID.luau").read_text(encoding="utf8")
+        script = (ROOT / "src/scripts/BirdGuide.luau").read_text(encoding="utf8")
+        phone = (ROOT / "src/scripts/BirdID.luau").read_text(encoding="utf8")
         pictures = re.findall(r'code = "(\w+)", description = 0x([A-F0-9]+),\s+name = "(\w+)"', script)
         keys = re.search(r'local descriptionKeys = \{(.*?)\}',phone)[1]
         self.assertEqual(re.findall(r"0x([0-9A-F]+)",keys), [row[1] for row in pictures])
@@ -188,11 +206,11 @@ class Source(unittest.TestCase):
         paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
         for name in filter(None, paths):
             path = ROOT / name
-            self.assertNotIn(Path(name).parts[0], ("build", "dist", ".venv", "output"))
-            if name in (POSTER, GLYPHS, "kingfisher/runtime/XC815589.wav", "kingfisher/runtime/XC476785.wav", "kingfisher/runtime/XC758306.wav") or name in {
-                    f"kingfisher/runtime/{take}.wav" for take in BLACKBIRD_SONGS + BLACKBIRD_ALARMS}:
+            self.assertNotIn(Path(name).parts[0], ("build", "dist", ".venv", "output", "kingfisher", "common"))
+            if name in (POSTER, GLYPHS, "assets/audio/nightjar/XC815589.wav", "assets/audio/kingfisher/XC476785.wav", "assets/audio/kingfisher/XC758306.wav") or name in {
+                    f"assets/audio/blackbird/{take}.wav" for take in BLACKBIRD_SONGS + BLACKBIRD_ALARMS}:
                 continue
-            if name != "kingfisher/grid10/policy.hpp":
+            if name != "src/progress/policy.hpp":
                 self.assertIn(path.suffix, ("", ".cpp", ".h", ".py", ".ps1", ".luau", ".txt", ".md", ".yml", ".cmd", ".html"))
             self.assertNotIn(b"\x00", path.read_bytes())
 

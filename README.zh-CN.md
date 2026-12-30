@@ -61,9 +61,21 @@
 .\Setup.ps1 -BuildOnly -Game 'D:\Games\GTA VI' -Vicerpf 'D:\Tools\vicerpf.exe' -Names 'D:\Tools\names.txt'
 ```
 
-这一步只读游戏文件，在 `dist/Kingfisher` 生成本地包。如果已有同名目录，用 `-Output` 选择新目录。初次接入先按[加载器接入指南](docs/Development.md#integrating-with-a-runner)检查依赖和文件冲突。
+这一步只读游戏文件，在 `dist/Grand-Bird-Watch` 生成本地包。如果已有同名目录，用 `-Output` 选择新目录。初次接入先按[加载器接入指南](docs/Development.md#integrating-with-a-runner)检查依赖和文件冲突。
 
 **已有四鸟版**请保留外置目录里的安装收据，按[热更新与复核](docs/Adding-a-bird.zh-CN.md#qa)使用新包的 `hot` 和 `check-hot`。更新沿用原有图鉴设置。单鸟版无法直接走这条热更新路径。没有兼容的切换接口时保留现有版本，不要全量重载或覆盖游戏目录。
+
+## 源码目录
+
+| 目录 | 内容 |
+| --- | --- |
+| `src/scripts/` | 听声辨鸟、图鉴、栖点和羽色的游戏脚本 |
+| `src/runtime/`、`src/common/` | 鸟类行为、原生菜单和共用的加载器接口 |
+| `src/phone/`、`src/progress/` | 手机和进度图鉴的原生组件 |
+| `assets/audio/`、`assets/fonts/` | 按鸟种整理的实录、补充字形和授权说明 |
+| `tools/`、`installer/`、`tests/` | 资源生成与构建工具、安装器和回归测试 |
+
+`kingfisher` 是「翠鸟」的英文。这个模组最初只做普通翠鸟。捕鱼等专属行为放在 `src/runtime/kingfisher/`。为了让加载器继续识别已有安装和存档，打包时仍沿用 `Kingfisher.asi` 等[安装文件名](docs/Development.md#components)。
 
 ## 资料与授权
 

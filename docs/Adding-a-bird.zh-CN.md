@@ -6,7 +6,7 @@
 
 ## 当前流程
 
-当前生成四鸟合并包。物种顺序和资源键见 `kingfisher/flock.py`，不要重排已有项。三种新鸟分别在 `species/` 实现外形、材质和动作，保留原生关节命名和旋转约定，各自生成独立的绑定骨架。构建器 `species/build_birds.py` 校验落脚、转动连续性和模型回读。四鸟共 36 个绘制文件、4 个骨架、12 个新增纹理键。昼夜地点索引见 `runtime/WildSites.h`，生成与习性见 `runtime/ResidentSpawn.h` 和 `runtime/Flock.h`。地图与菜单分别在 `runtime/SpawnMap.h` 和 `runtime/DebugMenu.h`。图鉴占第 61–64 项。
+当前生成四鸟合并包。物种顺序和资源键见 `tools/flock.py`，不要重排已有项。三种新鸟分别在 `tools/species/` 实现外形、材质和动作，保留原生关节命名和旋转约定，各自生成独立的绑定骨架。构建器 `tools/species/build_birds.py` 校验落脚、转动连续性和模型回读。四鸟共 36 个绘制文件、4 个骨架、12 个新增纹理键。昼夜地点索引见 `src/runtime/WildSites.h`，生成与习性见 `src/runtime/ResidentSpawn.h` 和 `src/runtime/Flock.h`。地图与菜单分别在 `src/runtime/SpawnMap.h` 和 `src/runtime/DebugMenu.h`。图鉴占第 61–64 项。
 
 ### 先保存能判断对错的证据
 
@@ -43,7 +43,7 @@ VISE 目标映像必须具有 `0x6AF783D4` 时间戳。原版跨度 `0x0B06D000`
 
 #### 1. 以骨名为准建立映射
 
-先按[实拍与造型](#real-references)确定眼喙、颈根、肩、腕、髋、跗关节和足底的位置。在 [flock.py](../kingfisher/flock.py) 分开选 `profile_source` 和 `drawable_source`。前者提供形体，后者提供网格、UV、蒙皮和兼容的关节轴。乌鸫用美洲知更鸫。夜鹭、夜鹰分别参考三色鹭和游隼的形体，当前保留家麻雀的三部件拓扑，各自拟合独立骨架。夜鹭用 [compressed_neck](../kingfisher/species/heron_transfer.py) 沿九节颈链的弧长取样，把 S 形曲线拟合到四节颈骨。不能把九节的索引或旋转直接写到四节上。
+先按[实拍与造型](#real-references)确定眼喙、颈根、肩、腕、髋、跗关节和足底的位置。在 [flock.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/flock.py) 分开选 `profile_source` 和 `drawable_source`。前者提供形体，后者提供网格、UV、蒙皮和兼容的关节轴。乌鸫用美洲知更鸫。夜鹭、夜鹰分别参考三色鹭和游隼的形体，当前保留家麻雀的三部件拓扑，各自拟合独立骨架。夜鹭用 [compressed_neck](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/species/heron_transfer.py) 沿九节颈链的弧长取样，把 S 形曲线拟合到四节颈骨。不能把九节的索引或旋转直接写到四节上。
 
 按骨名、左右侧和父链配对，核对绑定旋转、局部轴和尺度。对每根受影响的骨，按下列顺序填映射表。**同名骨在不同部件、不同档可以有不同编号。**
 
@@ -67,7 +67,7 @@ $out = Join-Path $PWD 'dist/Grand-Bird-Watch-0.8.0-alpha.9'
 from pathlib import Path
 from struct import unpack_from
 import sys
-sys.path.insert(0, 'kingfisher/species')
+sys.path.insert(0, 'tools/species')
 from build_birds import EXTRA
 from check_lod_motion import LEVELS, zcd
 from nested_lod import _Part
@@ -94,38 +94,38 @@ alpha.9 的三行结果依次为 `[43, 43, 28, 28]`、`[30, 30, 29, 29]`、`[1, 
 
 #### 2. 按目标比例建立绑定姿势和独立 ZFT
 
-1. 在 [rig.py](../kingfisher/motion/rig.py) 用 `pose` 读局部平移与旋转，用 `global_pose` 从父到子算 `G_child = G_parent @ L_child`。分开保存原始绑定姿势和用于对照实拍的摆姿。固定原生父链、关节顺序、绑定旋转和单位。把目标关节换到**已调整的父骨**空间，无缩放时 `t_child = R_parent.T @ (p_child - p_parent)`。先改近端再向末端递推。父骨已经带动的位移不要再加给子骨。
-2. 在同一模型空间，按 `skins[0].joints` 的顺序更新整条受影响子链的逆绑定矩阵 `IBM = inverse(G_bind)`。若只改平移，可按 [heron_rig.py](../kingfisher/species/heron_rig.py) 保留原旋转精度，只重算平移。逐骨检查 `G_bind @ IBM` 近似单位矩阵，绑定态正向蒙皮后顶点应留在原处。
-3. 如果在收翼、站立等姿势上雕形，按最终权重计算每骨 `S_j = G_pose_j @ IBM_j`，再求该顶点的 `A = Σ(w_j × S_j)`，其中权重和为 1。参考 [native_bird.py 的 solve](../kingfisher/model/native_bird.py)，解 `A[:3,:3] @ p_bind = p_goal - A[:3,3]`。按同一蒙皮实现反求法线并归一，刷新边界。用新绑定态重新摆姿，应还原目标表面。矩阵奇异先查错绑和权重。不要把摆姿顶点直接写成绑定态，否则播放时会叠加一次变形。
-4. [build_birds.py 的 bake](../kingfisher/species/build_birds.py) 要求保留原 `skins` 和绑定旋转，独立拟合时平移应有变化。当前 `.zft` 只有 **0–123**，绘制骨架还含 **124、125** 两个面部枢轴，保留它们的原始局部偏移。`nodes[126]` 是外层变换节点。禁止把外层节点追加到蒙皮或动作关节里。
-5. 用 `native_bird.fragment` 在工作区从已识别的 `FRAGMENTS` 样本生成 `crb_<物种>_rig_00.zft`。核对签名、骨数和原值，逐骨同步骨记录、局部矩阵和逆绑定矩阵的 XYZ 平移并回读。保留旋转和第 4 个浮点槽中的元数据。用 [registration.py](../kingfisher/registration.py) 同步 `rig_id`、`rig_model`、`.zkit` 两处骨架标识和 `metapeds.zmt` 的模型记录。未知布局先解析，不能按旧偏移写入。
+1. 在 [rig.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/motion/rig.py) 用 `pose` 读局部平移与旋转，用 `global_pose` 从父到子算 `G_child = G_parent @ L_child`。分开保存原始绑定姿势和用于对照实拍的摆姿。固定原生父链、关节顺序、绑定旋转和单位。把目标关节换到**已调整的父骨**空间，无缩放时 `t_child = R_parent.T @ (p_child - p_parent)`。先改近端再向末端递推。父骨已经带动的位移不要再加给子骨。
+2. 在同一模型空间，按 `skins[0].joints` 的顺序更新整条受影响子链的逆绑定矩阵 `IBM = inverse(G_bind)`。若只改平移，可按 [heron_rig.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/species/heron_rig.py) 保留原旋转精度，只重算平移。逐骨检查 `G_bind @ IBM` 近似单位矩阵，绑定态正向蒙皮后顶点应留在原处。
+3. 如果在收翼、站立等姿势上雕形，按最终权重计算每骨 `S_j = G_pose_j @ IBM_j`，再求该顶点的 `A = Σ(w_j × S_j)`，其中权重和为 1。参考 [native_bird.py 的 solve](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/model/native_bird.py)，解 `A[:3,:3] @ p_bind = p_goal - A[:3,3]`。按同一蒙皮实现反求法线并归一，刷新边界。用新绑定态重新摆姿，应还原目标表面。矩阵奇异先查错绑和权重。不要把摆姿顶点直接写成绑定态，否则播放时会叠加一次变形。
+4. [build_birds.py 的 bake](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/species/build_birds.py) 要求保留原 `skins` 和绑定旋转，独立拟合时平移应有变化。当前 `.zft` 只有 **0–123**，绘制骨架还含 **124、125** 两个面部枢轴，保留它们的原始局部偏移。`nodes[126]` 是外层变换节点。禁止把外层节点追加到蒙皮或动作关节里。
+5. 用 `native_bird.fragment` 在工作区从已识别的 `FRAGMENTS` 样本生成 `crb_<物种>_rig_00.zft`。核对签名、骨数和原值，逐骨同步骨记录、局部矩阵和逆绑定矩阵的 XYZ 平移并回读。保留旋转和第 4 个浮点槽中的元数据。用 [registration.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/registration.py) 同步 `rig_id`、`rig_model`、`.zkit` 两处骨架标识和 `metapeds.zmt` 的模型记录。未知布局先解析，不能按旧偏移写入。
 
 #### 3. 给四档身体、羽翼和眼口分别写蒙皮
 
-在 [geometry](../kingfisher/species/build_birds.py) 依次执行 `drawable → verify_drawable → write_skin`。无后缀文件额外执行 `fit_nested(..., nested_skin)`。三部件完成后再执行 `face_details → finish_low`。每鸟有 9 个 ZDD，实际要处理 **4 档 × 3 部件 = 12 组网格**。
+在 [geometry](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/species/build_birds.py) 依次执行 `drawable → verify_drawable → write_skin`。无后缀文件额外执行 `fit_nested(..., nested_skin)`。三部件完成后再执行 `face_details → finish_low`。每鸟有 9 个 ZDD，实际要处理 **4 档 × 3 部件 = 12 组网格**。
 
-1. 按指针定位每组独立的顶点声明、量化轴、骨表和边界。当前 vicerpf 导出普通文件时只给出 `+0x50`，用 [nested_lod.py](../kingfisher/model/nested_lod.py) 再处理 `+0x58`。禁止按缓冲区的物理先后猜档位。
-2. 按 [drawable_skin.py](../kingfisher/species/drawable_skin.py) 核对合并高模和同部件高模的位置、原始权重。只用非零权重槽建立一一映射。合并高模 → 单件高模 → 按骨名找该档 GLB 关节 → 该档 ZDD 局部骨表。内嵌组直接用骨名哈希查本组表。缺骨、歧义、越界时停止该次导出，列出部件、档位、顶点和骨名，不能回退到骨 0。
+1. 按指针定位每组独立的顶点声明、量化轴、骨表和边界。当前 vicerpf 导出普通文件时只给出 `+0x50`，用 [nested_lod.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/model/nested_lod.py) 再处理 `+0x58`。禁止按缓冲区的物理先后猜档位。
+2. 按 [drawable_skin.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/species/drawable_skin.py) 核对合并高模和同部件高模的位置、原始权重。只用非零权重槽建立一一映射。合并高模 → 单件高模 → 按骨名找该档 GLB 关节 → 该档 ZDD 局部骨表。内嵌组直接用骨名哈希查本组表。缺骨、歧义、越界时停止该次导出，列出部件、档位、顶点和骨名，不能回退到骨 0。
 3. 低模只在同部件已改区域插值权重，先合并同骨贡献再保留最强的 4 或 8 项。一起处理 `JOINTS_0/WEIGHTS_0` 和存在的第二组 `_1`。归一后乘 255 取整，残差给最大项。写回 ZDD 权重槽 16/17、索引槽 20/21，按实际声明取组数。重新从文件读字节，每顶点权重总和必须为 **255**，每个非零槽反查回预期骨名。零权重填充不能参与映射。
 4. 原生眼口远档只剩一个三角面。先核对材质、顶点声明和骨表容量，再用本鸟高模的眼睑、眼球和舌部网格连同头、下颌两骨表补齐普通两组。最后用兼容的单列表结构承载修好的普通第二组，生成各部件的 `+lo`。保留对应的着色器、UV、顶点声明和更新后的包围盒。
 5. **手工隔离检查**。在绑定姿势上分别只转左腕、右腕、下颌、颈根、脚趾，四档同一镜头查看实际受影响的顶点。左腕带动对侧或腹部就查骨表和权重。整段肢体绕错误中心转就查父空间偏移和逆绑定。复原到绑定姿势后再制作动作。
 
 #### 4. 以目标骨长制作局部动作
 
-用连续实拍标出支撑脚、起动、极值、停顿与回位。以目标骨架的绑定旋转初始化每帧。[rig.sample / project](../kingfisher/motion/rig.py) 按名称取局部旋转并做球面插值，保留目标关节的平移和骨长。直接投射要求父链和绑定局部轴一致。轴向不同时先取源骨相对绑定姿势的旋转增量，再换到目标局部轴，最后乘到目标绑定旋转上。用列向量、`C` 表示源骨局部坐标到目标骨局部坐标的换基时，`R_target = R_target_bind @ C @ (R_source_bind.T @ R_source_pose) @ inverse(C)`。骨链节数不同要重新分配弯曲并复核末端位置。当前直接投射函数不会自动完成这些修正。
+用连续实拍标出支撑脚、起动、极值、停顿与回位。以目标骨架的绑定旋转初始化每帧。[rig.sample / project](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/motion/rig.py) 按名称取局部旋转并做球面插值，保留目标关节的平移和骨长。直接投射要求父链和绑定局部轴一致。轴向不同时先取源骨相对绑定姿势的旋转增量，再换到目标局部轴，最后乘到目标绑定旋转上。用列向量、`C` 表示源骨局部坐标到目标骨局部坐标的换基时，`R_target = R_target_bind @ C @ (R_source_bind.T @ R_source_pose) @ inverse(C)`。骨链节数不同要重新分配弯曲并复核末端位置。当前直接投射函数不会自动完成这些修正。
 
-用 [checked_pose](../kingfisher/species/build_birds.py) 检查 60 Hz 采样，含首尾共 `1 + round(秒数 × 60)` 帧。逐帧归一化四元数，若与前帧点积为负就整体反号。当前相邻帧点积要求至少 0.9。过零时不能逐帧强制 W 为正。除睡眠在自身伏姿闭环，其他动作首尾回该鸟的统一起姿。首尾相等仍要看接头前后的速度和支撑脚。
+用 [checked_pose](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/species/build_birds.py) 检查 60 Hz 采样，含首尾共 `1 + round(秒数 × 60)` 帧。逐帧归一化四元数，若与前帧点积为负就整体反号。当前相邻帧点积要求至少 0.9。过零时不能逐帧强制 W 为正。除睡眠在自身伏姿闭环，其他动作首尾回该鸟的统一起姿。首尾相等仍要看接头前后的速度和支撑脚。
 
 | 动作 | 制作与复查 |
 | --- | --- |
 | 乌鸫疾走、急停 | 从 `blackbird_walk.ground_pose` 的平足起步，躯干近水平、低头翘尾，停稳后抬头。按实拍分别设支撑相和摆动相。用所选 `walkTakes` 中的逐帧位移表控制实体前进，检查世界空间支撑脚滑动。固定预览只踏步，不把前进距离再写进根轨 |
-| 乌鸫拔虫 | 在蒙皮后上喙内缘和下喙取夹点。当前知更鸫拓扑用顶点 430、404，各自核对头和下颌归属。用 `SKEL_Head`、`FACIAL_C_Jaw`、`MH_Nape_End` 建局部基，由 `field_clips` 重算 `wormBasis`、`pullGrip` 和夹住、拔出、吞下帧。[Worm.h](../kingfisher/runtime/Worm.h) 按实时相位和骨点定位虫的顶端。改头喙后重标顶点和运行时距离校验，不能给虫中心加固定世界偏移 |
-| 夜鹰鸣叫、睡觉、展翅 | 鸣叫用 `FACIAL_C_Jaw` 控制张口，`MH_Neck` 控制喉部，独立检查后脑稳定。睡姿压低身体、收脚，闭眼由 [NightjarOutfit.h](../kingfisher/runtime/NightjarOutfit.h) 切第二套身体与眼口贴图。展翅分别核对肩、肘、腕和飞羽，检查翼根接缝和最低羽尖。三个动作独立验收 |
+| 乌鸫拔虫 | 在蒙皮后上喙内缘和下喙取夹点。当前知更鸫拓扑用顶点 430、404，各自核对头和下颌归属。用 `SKEL_Head`、`FACIAL_C_Jaw`、`MH_Nape_End` 建局部基，由 `field_clips` 重算 `wormBasis`、`pullGrip` 和夹住、拔出、吞下帧。[Worm.h](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/src/runtime/Worm.h) 按实时相位和骨点定位虫的顶端。改头喙后重标顶点和运行时距离校验，不能给虫中心加固定世界偏移 |
+| 夜鹰鸣叫、睡觉、展翅 | 鸣叫用 `FACIAL_C_Jaw` 控制张口，`MH_Neck` 控制喉部，独立检查后脑稳定。睡姿压低身体、收脚，闭眼由 [NightjarOutfit.h](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/src/runtime/NightjarOutfit.h) 切第二套身体与眼口贴图。展翅分别核对肩、肘、腕和飞羽，检查翼根接缝和最低羽尖。三个动作独立验收 |
 | 夜鹭静立、出击 | 先让双脚固定，按实拍分配颈链的微动。出击时用四节颈链展开和收回，检查头喙轨迹、肩背连接、脚底与回位。改腿长时同步调整运行时落脚高度 |
 
 #### 5. 按原生读取方式写入 ZCD
 
-统一调用 [assets.py 的 emit_clip / encode_pose](../kingfisher/runtime/assets.py)，不要直接套通用写入器的默认参数。
+统一调用 [assets.py 的 emit_clip / encode_pose](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/runtime/assets.py)，不要直接套通用写入器的默认参数。
 
 1. **根和坐标系**。当前 GLB 用米。先合成外层 `arm = R_y(180°) × q[126]` 和 `root = arm × q[0]`，用同一 `arm` 旋转根平移，再将高度加在 Y 上。转原生坐标时平移 `(x,y,z) → (x,-z,y)`，四元数 `(x,y,z,w) → (x,-z,y,w)`。写 `root_space='native'`，避免写入器再次转向。世界路径交给运行时。
 2. **轨道**。按最终序列化表比对骨名哈希和类型的有序组合。alpha.10 三鸟的 15 段动作共用同一份 **89 条唯一轨道** 的布局，骨架关节数不能用于推算轨道数。喉部 `MH_Neck` 和下颌 `FACIAL_C_Jaw` 静止时仍写中立值。乌鸫显式输出全部 20 根趾骨，避免栖枝的蜷趾残留到地面。翠鸟返枝另保留 `SKEL_Pelvis` 常量轨，不套用三鸟的 89 轨约束。
@@ -133,18 +133,18 @@ alpha.9 的三行结果依次为 `[43, 43, 28, 28]`、`[30, 30, 29, 29]`、`[1, 
 4. **压缩路径**。夜鹰鸣叫和翠鸟用 `grouped_channels`。对整条动态旋转轨选 `argmax(min_t(abs(q_t)))` 省略最稳定分量。其余三个标量连续写到槽 0、1、2，只有 `kind 7` 指定重建位置。不要按原 XYZW 位置在三个槽中留洞。
 5. **末组每一项都有效**。原生解码器对 `kind 2` 和 `kind 7` 每次读四项。`check_groups` 要求各自计数等于实际条目数、可被 4 整除且每项满足 `0 ≤ slot < 4 × track_count`。缺选择器就把真实固定旋转等价改写为 XYZ 加重建 W，剩余常量标量可改写为等值采样。不得拿 0 或越界地址凑数。0 会指向第一轨。这与蒙皮中可忽略的零权重槽不同。
 
-**固定反例**　旧夜鹰鸣叫末组为 `[83, 123, 282, 356]`。89 轨只允许 0–355，`356 // 4 = 89`，越过最后一条轨道 88。alpha.9 的 `wildlife@gbw_nightjar_m08_call.zcd` 实际末组为 `[83, 123, 135, 282]`。按真实轨道重新分组，不能把这个结果硬编码给其他动作。旧样本必须被 [test_loader_rejects_the_previous_nightjar_tail](../tests/test_motion_packing.py) 拒绝。
+**固定反例**　旧夜鹰鸣叫末组为 `[83, 123, 282, 356]`。89 轨只允许 0–355，`356 // 4 = 89`，越过最后一条轨道 88。alpha.9 的 `wildlife@gbw_nightjar_m08_call.zcd` 实际末组为 `[83, 123, 135, 282]`。按真实轨道重新分组，不能把这个结果硬编码给其他动作。旧样本必须被 [test_loader_rejects_the_previous_nightjar_tail](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tests/test_motion_packing.py) 拒绝。
 
 #### 6. 从成品重新驱动目标骨架
 
-在 GBW 仓库根目录运行下列离线回归。依赖准备见[构建与依赖](Development.md)。重点检查 [骨表与权重](../tests/test_bird_skin.py)、[多档布局](../tests/test_lod_geometry.py)、[轨道编码](../tests/test_motion_packing.py)。测试夹具只能验证相应算法，改动资源后还要按[构建步骤](#qa)执行 `-BuildOnly` 生成新包。
+在 GBW 仓库根目录运行下列离线回归。依赖准备见[构建与依赖](Development.md)。重点检查 [骨表与权重](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tests/test_bird_skin.py)、[多档布局](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tests/test_lod_geometry.py)、[轨道编码](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tests/test_motion_packing.py)。测试夹具只能验证相应算法，改动资源后还要按[构建步骤](#qa)执行 `-BuildOnly` 生成新包。
 
 ```powershell
 python -B tests/regression.py
 if ($LASTEXITCODE) { throw 'GBW regression failed.' }
 ```
 
-**构建时自动检查**　`assets.unpack_pose` 按实际轨道表解码，包括根轨。[check_motion.py](../kingfisher/species/check_motion.py) 另用 vicerpf 解码 ZCD，只将非根局部旋转按骨名放回本鸟拟合骨架，再用 [check_lod_motion.py](../kingfisher/species/check_lod_motion.py) 读取真实 ZDD 蒙皮。取同一版的骨架、动画和网格，核对每段日志里的 `PASS native motion`、乌鸫的 `PASS claw contact` 和 `LOD ... frames x 4 levels x 3 parts`。alpha.10 的三鸟基线是 **15 段、3,552 帧、180 个动作与档位及部件组合**，不含翠鸟。上一版 alpha.9 为 8 段、2,132 帧、96 个组合。
+**构建时自动检查**　`assets.unpack_pose` 按实际轨道表解码，包括根轨。[check_motion.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/species/check_motion.py) 另用 vicerpf 解码 ZCD，只将非根局部旋转按骨名放回本鸟拟合骨架，再用 [check_lod_motion.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/species/check_lod_motion.py) 读取真实 ZDD 蒙皮。取同一版的骨架、动画和网格，核对每段日志里的 `PASS native motion`、乌鸫的 `PASS claw contact` 和 `LOD ... frames x 4 levels x 3 parts`。alpha.10 的三鸟基线是 **15 段、3,552 帧、180 个动作与档位及部件组合**，不含翠鸟。上一版 alpha.9 为 8 段、2,132 帧、96 个组合。
 
 | 本项目现行上限，均按物种缩放前的模型原尺 | 失败时先查 |
 | --- | --- |
@@ -167,7 +167,7 @@ if ($LASTEXITCODE) { throw 'GBW regression failed.' }
 
 从同种自然光照片取头顶、眼圈、喙、喉、胸腹、背、覆羽、飞羽和尾羽的相对色差。对照侧视与背视确定色块边界，避开逆光和反光区。用实际导出的身体、羽翼和眼口网格定位 UV 岛，尤其检查眼睑、嘴角、翼根和羽缘跨缝处。展开图上相邻的像素不一定属于同一羽区。
 
-为新增物种实现 `textures(body, feather, teeth)`，返回下表三张 `uint8`、512 × 512 RGBA 图。只重绘 RGB，[build_birds.py 的 paint](../kingfisher/species/build_birds.py) 会逐像素检查供体的 Alpha 蒙版是否保留。不要把透明羽缘填实，也不要把光照阴影直接画进底色。以 `crb_nightjar_m_00` 为例。
+为新增物种实现 `textures(body, feather, teeth)`，返回下表三张 `uint8`、512 × 512 RGBA 图。只重绘 RGB，[build_birds.py 的 paint](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/species/build_birds.py) 会逐像素检查供体的 Alpha 蒙版是否保留。不要把透明羽缘填实，也不要把光照阴影直接画进底色。以 `crb_nightjar_m_00` 为例。
 
 | 返回项和源图后缀 | 采样部件 | 外观选择 |
 | --- | --- | --- |
@@ -179,31 +179,31 @@ if ($LASTEXITCODE) { throw 'GBW regression failed.' }
 
 #### 2. 固定最终名称、键和增量文件
 
-1. 在 [textures.py](../kingfisher/textures.py) 用 `ttpf.read_pool_directory(game / STORE)` 读取 `data/ttdb/peds/ttdb_peds_2_3.ttpf` 的目录。新增贴图用 `dgtex.allocate_add_name(stem, pool, STORE)`，其中 `stem` 是不带扩展名的源图名。确认 `dgtex.mm3_64(最终名) == key`、`key > pool["keys"][-1]`、`(key & 3) == 2`，并排除本包及其他模组的键冲突。已发布的键不重新分配。
-2. 在 [flock.py](../kingfisher/flock.py) 的 `Species.layers` 按上表顺序保存后缀编号和 64 位键。翠鸟的三项直接保存在 `textures.py`。源图名、带后缀的最终名、增量文件路径分别管理，不能用文件路径计算材质键。
+1. 在 [textures.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/textures.py) 用 `ttpf.read_pool_directory(game / STORE)` 读取 `data/ttdb/peds/ttdb_peds_2_3.ttpf` 的目录。新增贴图用 `dgtex.allocate_add_name(stem, pool, STORE)`，其中 `stem` 是不带扩展名的源图名。确认 `dgtex.mm3_64(最终名) == key`、`key > pool["keys"][-1]`、`(key & 3) == 2`，并排除本包及其他模组的键冲突。已发布的键不重新分配。
+2. 在 [flock.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/flock.py) 的 `Species.layers` 按上表顺序保存后缀编号和 64 位键。翠鸟的三项直接保存在 `tools/textures.py`。源图名、带后缀的最终名、增量文件路径分别管理，不能用文件路径计算材质键。
 3. 由 `build_textures` 读取模板 `0x01D1771379AAC256`，确认 BC7 sRGB、格式 99、模式 4。用 `ttpf.encode_png(png, 99, 8, 4096)` 生成 512 到 4 像素的八级 mip，按模板分为 8192、16384、65536、262144 字节四块。用 `dgtex.write_dgtex` 写 `dgtex.ADD` 到候选包的 `mods/textures/Kingfisher/`。保留模板格式位，运行时地址交给提供者分配。禁止 `REPLACE`、整池重定向和写入 `data/ttdb` 联接。
 
 **可复核实例**　夜鹰闭眼源图 `crb_nightjar_m_00_body_c0_001_ab.png` 的最终名为 `crb_nightjar_m_00_body_c0_001_ab_734`，键为 `0xFFFA928902C682AE`，增量文件为 `nightjar_body_female.dgtex`。闭眼外观的身体和眼口表面都要引用这个键，保留模型的睁眼默认键。
 
 #### 3. 把键接到实际渲染的每个部件
 
-使用 [registration.py](../kingfisher/registration.py) 一次合并并输出模组自己的表，检查原有行未改动。
+使用 [registration.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/registration.py) 一次合并并输出模组自己的表，检查原有行未改动。
 
 | 位置 | 写入和核对 |
 | --- | --- |
 | `metaped_textures_c.zmt` | 每个颜色图追加一行，写最终键和源图 RGB 均值，Alpha 为 255。均值只用于回退，不能代替像素数据 |
 | `metapeds_c.zmt` 和 `.zdd` | 每个部件登记普通、`+lo`、`+hi` 三个模型键。每份 ZDD 的 `DiffuseTex` 默认键为身体及眼口用 `body`、羽翼用 `feather`。普通文件内两组网格都要验证，共四档 |
 | `kitped_definitions.zmt` 和 `.zkit` | 保留外观选择器和默认别名。逐项沿外观 → 部件 → 表面读取网格键和贴图键。切第二套时，身体和眼口同时使用 `body_female`，羽翼不变 |
-| [KingfisherPlumage.luau](../kingfisher/KingfisherPlumage.luau) | 按物种注册顺序，每鸟依次列身体、第二套身体、羽翼。键用 16 位十六进制字符串，调用时加 `0x`，避免 Luau 数值丢失精度。增减物种时同步调整状态位、消息宽度、解析和测试 |
+| [Plumage.luau](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/src/scripts/Plumage.luau)（安装名 `KingfisherPlumage.luau`） | 按物种注册顺序，每鸟依次列身体、第二套身体、羽翼。键用 16 位十六进制字符串，调用时加 `0x`，避免 Luau 数值丢失精度。增减物种时同步调整状态位、消息宽度、解析和测试 |
 
 #### 4. 从成品反向核对
 
-用[构建步骤](#qa)执行 `-BuildOnly`。在合并表转为增量补丁之前，构建器会运行 `verify_registration.py`、`check_colors.py` 和 `check_vfs.exe`。四鸟基线应追加 12 张、替换 0 张，原表条目不变。解码全部 96 层 mip 比对源图，验证 16 个外观入口和全部 LOD 的材质。新增物种时按每鸟三张、四个外观扩展检查。
+用[构建步骤](#qa)执行 `-BuildOnly`。在合并表转为增量补丁之前，构建器会运行 `tools/verify_registration.py`、`tools/check_colors.py` 和 `check_vfs.exe`。四鸟基线应追加 12 张、替换 0 张，原表条目不变。解码全部 96 层 mip 比对源图，验证 16 个外观入口和全部 LOD 的材质。新增物种时按每鸟三张、四个外观扩展检查。
 
 对已经发布且与本地源图同版本的外置目录，可从仓库根目录再次只读检查。下面的 `$game`、`$runner` 取[发布与复核](#qa)中的实际路径。
 
 ```powershell
-python -B kingfisher/check_colors.py --game $game --mods "$runner/mods" --images build/kingfisher
+python -B tools/check_colors.py --game $game --mods "$runner/mods" --images build/kingfisher
 if ($LASTEXITCODE) { throw 'Check the failed texture, outfit or LOD before continuing.' }
 ```
 
@@ -212,7 +212,7 @@ if ($LASTEXITCODE) { throw 'Check the failed texture, outfit or LOD before conti
 #### 5. 定向热切和实机确认
 
 - **改了图像或材质键**。必须先具备能并存注册新数据、确认读取和切换引用的实时接口。当前 `hot` 不支持原位覆盖已驻留的 `.dgtex` 或共享表。缺接口就保留现有代际，候选文件留在工作区。脚本重载、VFS 重扫和复制文件都不能完成这一步。
-- **只改已注册键的请求逻辑**。确认 `vise-textures` 已提供目标池的索引和分块表，Luau 监视器可用。按改动定向更新 GBW。进入自由探索后，[Plumage.h](../kingfisher/runtime/Plumage.h) 发送 `gbw:pool`，独立脚本调用 `vise.gameui.texture_set` 请求并持有引用。切换 ASI 时保留脚本，服务断开停止新请求。禁止全量重载。此方案对鸟类材质的最终呈现仍需实机验证。
+- **只改已注册键的请求逻辑**。确认 `vise-textures` 已提供目标池的索引和分块表，Luau 监视器可用。按改动定向更新 GBW。进入自由探索后，[Plumage.h](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/src/runtime/Plumage.h) 发送 `gbw:pool`，独立脚本调用 `vise.gameui.texture_set` 请求并持有引用。切换 ASI 时保留脚本，服务断开停止新请求。禁止全量重载。此方案对鸟类材质的最终呈现仍需实机验证。
 - **分别核实读取和画面**。用 `check-log`、`check-hot` 核对同一进程和提供者的记录。四鸟版要有 12 个键注册、当前脚本回执 `mask=FFF provider=serving`，每鸟至少有一张身体图和一张羽翼图的有效读取。若只看到一套身体图，另一套外观还未单独证实。切换外观并拉近拉远，检查眼口、羽缘、翼根和体色。只有 `3/3` 或缓存计数不能证明画面正确。
 
 | 症状 | 先检查哪里 |
@@ -228,9 +228,9 @@ if ($LASTEXITCODE) { throw 'Check the failed texture, outfit or LOD before conti
 
 | 复发原因 | 如何重现和拦截 | 仍需实机确认 |
 | --- | --- | --- |
-| 白模排查停在源图、文件或键注册。全量重载后旧服务的读取记录仍在 | 先查当前提供者是否待机。用 `check_colors.py` 回读每张图所有 mip、kit 和材质。核验同一提供者的注册、脚本回执、每种鸟的身体和羽翼读取。用仅乌鸫有读取、进程不匹配、服务重载作为反例 | 两种身体外观、羽翼、喙和闭眼颜色。菜单的 3/3 只代表接口报告就绪 |
-| 用近景和夜鹰鸣叫的成功推断其余动作。普通 ZDD 里还有第二组网格 | `check_motion.py` 和 `check_lod_motion.py` 从成品按动作逐帧检查 `+hi`、普通两组、`+lo`，每档覆盖身体、羽翼、眼和口腔。比较骨索引、权重、边长、接缝和落脚。重点复测夜鹰睡觉与展翅、乌鸫急停与拔虫 | 同动作拉近拉远及往返过档。眼睑不消失，翼根不拉伸，蚯蚓夹在喙间并随吞咽消失 |
-| 把崩溃前最后一次操作当作根因，改了切换时序仍漏掉压缩轨道越界 | 按进程和时间查首个异常。保留旧夜鹰末组越界样本，`test_motion_packing.py` 检查四路解码的每个索引。宿主覆盖快速连点、跨物种、取消、超时、动作中热切。先回收测试鸟与道具，清理失败不再生成 | 按原操作顺序连测。不同异常分别记录，不能用一次播放完成推断无崩溃 |
+| 白模排查停在源图、文件或键注册。全量重载后旧服务的读取记录仍在 | 先查当前提供者是否待机。用 `tools/check_colors.py` 回读每张图所有 mip、kit 和材质。核验同一提供者的注册、脚本回执、每种鸟的身体和羽翼读取。用仅乌鸫有读取、进程不匹配、服务重载作为反例 | 两种身体外观、羽翼、喙和闭眼颜色。菜单的 3/3 只代表接口报告就绪 |
+| 用近景和夜鹰鸣叫的成功推断其余动作。普通 ZDD 里还有第二组网格 | `tools/species/check_motion.py` 和 `tools/species/check_lod_motion.py` 从成品按动作逐帧检查 `+hi`、普通两组、`+lo`，每档覆盖身体、羽翼、眼和口腔。比较骨索引、权重、边长、接缝和落脚。重点复测夜鹰睡觉与展翅、乌鸫急停与拔虫 | 同动作拉近拉远及往返过档。眼睑不消失，翼根不拉伸，蚯蚓夹在喙间并随吞咽消失 |
+| 把崩溃前最后一次操作当作根因，改了切换时序仍漏掉压缩轨道越界 | 按进程和时间查首个异常。保留旧夜鹰末组越界样本，`tests/test_motion_packing.py` 检查四路解码的每个索引。宿主覆盖快速连点、跨物种、取消、超时、动作中热切。先回收测试鸟与道具，清理失败不再生成 | 按原操作顺序连测。不同异常分别记录，不能用一次播放完成推断无崩溃 |
 | 资源计数漏掉排队、120–145 米仍在场的鸟和异常退出路径。整卡峰值无法归因 | 验证排队上限、远离、死亡、卸载交接和多轮清理。对比 `resources` 中任务、模型、动作、服装和道具的基线与净变化。模拟宿主只能验证资源所有权 | 固定进程、场景、视角和画质，多轮记录清理后稳定的专用显存。用[只读采样方法](Development.md#texture-verification)对照不播放时的变化 |
 
 每次记录 **提交和包哈希、触发步骤、失败证据、改动、旧版失败与新版结果、未验证项**。多个分工结果合并后，在同一份候选包上复测。若仍出现原症状，回到第一步，不重复发布相同修补。
@@ -240,7 +240,7 @@ if ($LASTEXITCODE) { throw 'Check the failed texture, outfit or LOD before conti
 
 ## 历史算例
 
-本文以 Grand Bird Watch 0.7.0-beta.2 的普通翠鸟实现为例，适用于 GTA VI 单机 1.0.2.1、VISE 0.9.5 和 vicerpf 0.7.0。构建命令在源码仓库根目录执行。未写全的源码路径从 `kingfisher/` 开始。
+本文以 Grand Bird Watch 0.7.0-beta.2 的普通翠鸟实现为例，适用于 GTA VI 单机 1.0.2.1、VISE 0.9.5 和 vicerpf 0.7.0。算例保留当时的注册名和计数。源码路径和命令按当前仓库根目录填写，源码与安装文件的对应关系见[组件表](Development.md#components)。
 
 **完成标准**　麻雀、翠鸟和新鸟能同场出现。新鸟有独立模型、野外生成规则和图鉴记录，能单独调试。卸载后原版内容保持完整。本文以第二种小型鸟为例，沿用家麻雀骨架。换用其他骨架时，需要重新核对部件、关节、动画和落脚点。
 
@@ -274,7 +274,7 @@ if ($LASTEXITCODE) { throw 'Check the failed texture, outfit or LOD before conti
 
 ## 2. 分配标识，先做一次只读核对
 
-用 [registration.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/registration.py) 中的常量对照下表。模型的 32 位 ID、64 位模型名和种群成员键各有用途。**种群成员键**标识一种鸟，**池 ID** 标识一组可选动物，多个成员可以加入同一个池。
+用 [registration.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/registration.py) 中的常量对照下表。模型的 32 位 ID、64 位模型名和种群成员键各有用途。**种群成员键**标识一种鸟，**池 ID** 标识一组可选动物，多个成员可以加入同一个池。
 
 | 字段 | 翠鸟 | `pitta` 演算示例 |
 | --- | --- | --- |
@@ -299,19 +299,19 @@ $names = 'D:\Tools\names.txt'
 
 以上数值可用 vicerpf 复算。实际接入前逐表检查空位和重复键，并在游戏中回读模型。遇到已有定义指向其他模型时更换候选键。保留已发布物种的键。另查以下三处容易漏掉的限制。
 
-- **字符串长度**　`registration.replace_exact()` 与 `model/native_bird.py::fragment()` 在定长字段写入名字。逐项比较含后缀和结束符的字节数，过长时缩短内部代号。保留可读的图鉴全名。
-- **运行时常量**　检查 `runtime/Kingfisher.cpp`、`DebugScale.h`、`HeronPools.h`、`Locator.h` 的模型判断。把全局单一模型判断改成按物种查找。否则手动生成能成功，自然生成、定位或放大仍可能操作翠鸟。
+- **字符串长度**　`registration.replace_exact()` 与 `tools/model/native_bird.py::fragment()` 在定长字段写入名字。逐项比较含后缀和结束符的字节数，过长时缩短内部代号。保留可读的图鉴全名。
+- **运行时常量**　检查 `src/runtime/GrandBirdWatch.cpp`、`src/runtime/kingfisher/DebugScale.h`、`src/runtime/HeronPools.h`、`src/runtime/Locator.h` 的模型判断。把全局单一模型判断改成按物种查找。否则手动生成能成功，自然生成、定位或放大仍可能操作翠鸟。
 - **外观标识**　分别计算部件变体、`kit0/kit1/kit2/default` 的 JOAAT，以及每个部件各级细节文件名去扩展名后的 name64。雌雄共用一个物种时，雌鸟 GLB 只用于预览。
 
 <a id="mesh"></a>
 
 ## 3. 做模型、骨架和贴图
 
-1. **选模板并留基准。** 由 [model/build_model.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/model/build_model.py) 导出原版各部件和带骨架的组合模型。把新鸟的中间文件、预览和缓存分目录。检查 `runtime/assets.py::ensure_sources()` 与 `model/native_bird.py::bake()`，当前两者共享 `build/kingfisher-fish/perch` 下的麻雀栖息姿态。
-2. **先校轮廓。** 在 `model/sculpt.py` 和 `model/native_bird.py::study()` 接入新鸟造型。用同一姿态和镜头比较侧面、正面、斜上方及展翼。逐项看头喙交界、眼位、喙角、颈长、翼根、尾长和脚底。翠鸟专用的缩颈、短腿、金属蓝羽和喙色检查要换成新鸟自己的目标。
+1. **选模板并留基准。** 由 [build_model.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/model/build_model.py) 导出原版各部件和带骨架的组合模型。把新鸟的中间文件、预览和缓存分目录。检查 `tools/runtime/assets.py::ensure_sources()` 与 `tools/model/native_bird.py::bake()`，当前两者共享 `build/kingfisher-fish/perch` 下的麻雀栖息姿态。
+2. **先校轮廓。** 在 `tools/model/sculpt.py` 和 `tools/model/native_bird.py::study()` 接入新鸟造型。用同一姿态和镜头比较侧面、正面、斜上方及展翼。逐项看头喙交界、眼位、喙角、颈长、翼根、尾长和脚底。翠鸟专用的缩颈、短腿、金属蓝羽和喙色检查要换成新鸟自己的目标。
 3. **再校动态。** 沿用模板拓扑时，保持索引、UV、蒙皮权重和关节层级。需要挪动关节时，同步求解局部变换和逆绑定矩阵，在独立 `.zft` 写入。用栖息与振翅两种姿态复核，避免把静止折翼角度烘进网格。以米记录脚底相对实体原点、喙尖相对头骨的偏移，另外验证 10 倍预览。
 4. **补齐全部细节级别。** 麻雀模板的 `body / feather / teeth` 各有默认、`+lo`、`+hi`，共 9 个 `.zdd`，另有 1 个 `.zkit` 和 1 个 `.zft`。临时编译可用供体文件名，最终 `mods/stream/<包名>/addon/` 只允许独立名字。检查 4 个外观入口，翠鸟的 default 指向 kit0，kit1 和 kit2 使用雌鸟贴图，body 与 teeth 要配套。
-5. **追加贴图。** 使用 [textures.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/textures.py) 和 VISE 的 `dgtex.ADD`。当前模板要求 512×512 RGBA、BC7 sRGB、8 级 mip、4096 字节对齐，保留透明通道。源 PNG 名与最终带后缀名分开记录。让 `.zdd`、`.zkit`、材质表和 `.dgtex` 使用同一个最终键。
+5. **追加贴图。** 使用 [textures.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/textures.py) 和 VISE 的 `dgtex.ADD`。当前模板要求 512×512 RGBA、BC7 sRGB、8 级 mip、4096 字节对齐，保留透明通道。源 PNG 名与最终带后缀名分开记录。让 `.zdd`、`.zkit`、材质表和 `.dgtex` 使用同一个最终键。
 
 本地已有 VISE 依赖后，可运行以下只读脚本分配候选贴图名。每个物种都要检查与本次构建其他新增键的冲突。确定后将名字和键固定在物种清单中。
 
@@ -319,7 +319,7 @@ $names = 'D:\Tools\names.txt'
 @'
 import sys
 from pathlib import Path
-sys.path.insert(0, "kingfisher")
+sys.path.insert(0, "tools")
 from textures import sdk, STORE, TARGET_ALBEDOS
 dgtex, ttpf = sdk()
 pool = ttpf.read_pool_directory(Path(sys.argv[1]) / STORE)
@@ -338,7 +338,7 @@ for part in ("body_c0_000_ab", "body_c0_001_ab", "feather_c0_000_ab"):
 
 ## 4. 一次构建所有共享表
 
-以 [build.ps1](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/build.ps1) 为入口。把“读取并校验原版 → 依次追加所有物种 → 统一更新计数与校验值 → 输出一次 → 从成品重读”作为每张共享表的处理顺序。保留原版 SHA-256 和结构检查。游戏升级或供体变更时重新核对布局，不能靠删除断言让构建通过。
+以 [build.ps1](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/build.ps1) 为入口。把“读取并校验原版 → 依次追加所有物种 → 统一更新计数与校验值 → 输出一次 → 从成品重读”作为每张共享表的处理顺序。保留原版 SHA-256 和结构检查。游戏升级或供体变更时重新核对布局，不能靠删除断言让构建通过。
 
 ### 计数对照
 
@@ -346,19 +346,19 @@ for part in ("body_c0_000_ab", "body_c0_001_ab", "feather_c0_000_ab"):
 
 | 检查项 | 原版输入 | 仅翠鸟 | 翠鸟与新鸟 | 负责代码 |
 | --- | ---: | ---: | ---: | --- |
-| `metapeds.zmt` 模型行 | 2714 | 2715 | 2716 | `registration.py::add_ped` |
+| `metapeds.zmt` 模型行 | 2714 | 2715 | 2716 | `tools/registration.py::add_ped` |
 | `kitped_definitions.zmt` 已用槽，容量 4096 | 2716 | 2717 | 2718 | `add_kit_definition` |
 | 新增网格目录行 / 新增贴图目录行 | 0 / 0 | 3 / 3 | 6 / 6 | `add_asset` |
-| 独立模型流文件，不含动画和道具 | 0 | 11 | 22 | `deploy.py`、`check_vfs.cpp` |
-| VISE 新增贴图 / 替换贴图 | 0 / 0 | 3 / 0 | 6 / 0 | `textures.py`、`check_vfs.cpp` |
-| 小鸟池 `0x77357E99` 成员 | 12 | 13 | 14 | `runtime/HeronPools.h` |
-| Birds 集合 / 剧情统计 / 启用网格后的卡片 | 60 | 61 | 62 | `guide.py`、`progress_card.py` |
+| 独立模型流文件，不含动画和道具 | 0 | 11 | 22 | `tools/deploy.py`、`tools/check_vfs.cpp` |
+| VISE 新增贴图 / 替换贴图 | 0 / 0 | 3 / 0 | 6 / 0 | `tools/textures.py`、`tools/check_vfs.cpp` |
+| 小鸟池 `0x77357E99` 成员 | 12 | 13 | 14 | `src/runtime/HeronPools.h` |
+| Birds 集合 / 剧情统计 / 启用网格后的卡片 | 60 | 61 | 62 | `tools/guide.py`、`tools/progress_card.py` |
 
-**模型表。** [registration.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/registration.py) 从原版复制一条 384 字节的模型记录。前 24 字节依次为 64 位模型名、两份 32 位 ID、64 位骨架名，偏移 184 为发现名 ID，372 为种群成员键。按新增行数更新数量和容量。当前实现要求末块小于 `0x100000` 字节，翠鸟版块长 1,042,560 字节，按 `(0x100000 - 1 - 1042560) // 384` 还可追加 15 行。这只是单块上限，其他表也要单独检查。
+**模型表。** [registration.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/registration.py) 从原版复制一条 384 字节的模型记录。前 24 字节依次为 64 位模型名、两份 32 位 ID、64 位骨架名，偏移 184 为发现名 ID，372 为种群成员键。按新增行数更新数量和容量。当前实现要求末块小于 `0x100000` 字节，翠鸟版块长 1,042,560 字节，按 `(0x100000 - 1 - 1042560) // 384` 还可追加 15 行。这只是单块上限，其他表也要单独检查。
 
-**外观与资源表。** 把写死的 2717 改为原已用数加新增槽数。按 `kit_slot()` 的线性探测规则找槽，修改 [verify_registration.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/verify_registration.py) 中假设首选槽必为空的检查。按物种校验 kit、骨架和 LOD 引用。保留所有原始字节及已有选择器，最后统一 `seal()`。当前 `len(outputs) == 15` 只覆盖 4 张共享表和 11 个翠鸟文件。双鸟同模板合并时应为 26。
+**外观与资源表。** 把写死的 2717 改为原已用数加新增槽数。按 `kit_slot()` 的线性探测规则找槽，修改 [verify_registration.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/verify_registration.py) 中假设首选槽必为空的检查。按物种校验 kit、骨架和 LOD 引用。保留所有原始字节及已有选择器，最后统一 `seal()`。当前 `len(outputs) == 15` 只覆盖 4 张共享表和 11 个翠鸟文件。双鸟同模板合并时应为 26。
 
-**安装与验证。** [deploy.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/deploy.py) 的 `MODEL_FILES / FILES`、[manage.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/manage.py) 的 `STREAM / CORE / GRID / ALL` 和 [check_vfs.cpp](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/check_vfs.cpp) 都要覆盖整个包。检查器目前只读 `textures/Kingfisher`、筛选 `crb_kingfisher_`。扩展后逐个校验文件、键、VFS 路径及无重名的流文件主名。检查 6 个共享挂载路径和可选图鉴数据集，禁止挂载整张种群表，禁止提交包含原版麻雀主名的覆盖资源。
+**安装与验证。** [deploy.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/deploy.py) 的 `MODEL_FILES / FILES`、[manage.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/manage.py) 的 `STREAM / CORE / GRID / ALL` 和 [check_vfs.cpp](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/check_vfs.cpp) 都要覆盖整个包。检查器目前只读 `textures/Kingfisher`、筛选 `crb_kingfisher_`。扩展后逐个校验文件、键、VFS 路径及无重名的流文件主名。检查 6 个共享挂载路径和可选图鉴数据集，禁止挂载整张种群表，禁止提交包含原版麻雀主名的覆盖资源。
 
 <a id="spawn"></a>
 
@@ -368,34 +368,34 @@ for part in ("body_c0_000_ab", "body_c0_001_ab", "feather_c0_000_ab"):
 
 | 来源 | 实施方式 | 通过条件 |
 | --- | --- | --- |
-| 原生种群 | 在 [HeronPools.h](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/runtime/HeronPools.h) 按生境选择池，复制相容成员并写入独立成员键。保留原始权重和顺序，麻雀专用洗浴池 `0x49043F5B` 保持原样 | 用 `GET_NUM_MODELS_IN_POPULATION_SET` 读数量，再用 `GET_PED_MODEL_NAME_IN_POPULATION_SET` 按索引逐个核对 64 位模型值 |
-| 模组栖点生成 | [Habitat.h](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/runtime/Habitat.h) 决定候选区域和抽签，[Shore.h](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/runtime/Shore.h) 提供点位，`LowFlight.h` 跟踪归属 | 记录候选、抽签、排队、成功实体和存活数。两种鸟不能抢同一个落脚点 |
-| 调试鸟 | `DebugMenu.h` 选择目标物种，`Kingfisher.cpp` 排队，异步回传后验证句柄和模型 | 手动、捕猎和动画预览鸟不计入野生数量，刷新后仍可单独移除 |
+| 原生种群 | 在 [HeronPools.h](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/src/runtime/HeronPools.h) 按生境选择池，复制相容成员并写入独立成员键。保留原始权重和顺序，麻雀专用洗浴池 `0x49043F5B` 保持原样 | 用 `GET_NUM_MODELS_IN_POPULATION_SET` 读数量，再用 `GET_PED_MODEL_NAME_IN_POPULATION_SET` 按索引逐个核对 64 位模型值 |
+| 模组栖点生成 | [Habitat.h](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/src/runtime/Habitat.h) 决定候选区域和抽签，[Shore.h](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/src/runtime/Shore.h) 提供点位，`src/runtime/LowFlight.h` 跟踪归属 | 记录候选、抽签、排队、成功实体和存活数。两种鸟不能抢同一个落脚点 |
+| 调试鸟 | `src/runtime/DebugMenu.h` 选择目标物种，`src/runtime/GrandBirdWatch.cpp` 排队，异步回传后验证句柄和模型 | 手动、捕猎和动画预览鸟不计入野生数量，刷新后仍可单独移除 |
 
 ### 必改的单鸟假设
 
-- **成员数正确但模型返回 0。** 检查 [HeronPools.h](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/runtime/HeronPools.h) 的 `BirdDefinition`。当前只为一个缺失键提供定义。多鸟共用一个按键查找的注册入口，优先保留已有定义，逐种核对供体与模型。原生回读失败时放弃本轮发布，恢复自己仍持有的变更。
+- **成员数正确但模型返回 0。** 检查 [HeronPools.h](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/src/runtime/HeronPools.h) 的 `BirdDefinition`。当前只为一个缺失键提供定义。多鸟共用一个按键查找的注册入口，优先保留已有定义，逐种核对供体与模型。原生回读失败时放弃本轮发布，恢复自己仍持有的变更。
 - **两个物种进同一湿地池。** 湿地池最多有 6 个原始成员，小鸟池有 12 个，`Copy::members[13]` 给小鸟池只留了一个空位。改为按原成员和实际新增成员总数分配，发布前校验容量。同步调整 `prepare / install / intact`、`Habitat::sample` 的 `count > 7` 和末项匹配逻辑。按实际成员键找索引，两个物种不可能同时位于末项。不要让两份插件各自交换同一张表。
-- **生境不同。** 翠鸟的 7,946 个水边点和 2,698 个高点来自 [perch_sites.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/perch_sites.py)。原生点给出活动与坐标，不保证一定有树枝。林鸟、地栖鸟需另定地形和场景条件，并同步改 `Shore.h` 的静态计数、`waterCount` 条件、地图及测试。避免给所有鸟套用水面、鹭群和捕鱼条件。
+- **生境不同。** 翠鸟的 7,946 个水边点和 2,698 个高点来自 [perch_sites.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/perch_sites.py)。原生点给出活动与坐标，不保证一定有树枝。林鸟、地栖鸟需另定地形和场景条件，并同步改 `src/runtime/Shore.h` 的静态计数、`waterCount` 条件、地图及测试。避免给所有鸟套用水面、鹭群和捕鱼条件。
 - **概率与计数。** 开启 Auto Perch Scan 后（默认关闭），每 4.5 秒扫描 120 米，区域间距 28 米，默认倍率 3x。栖点抽签概率为 `min(倍率 / 当前池成员数, 1)`。例如池从 7 增至 8，3x 从 42.9% 降到 37.5%，7x 也只到 87.5%。同步修改菜单说明和测试。给各物种定义竞争规则，分开统计本轮 `Bird Refill` 与当前野生存活数。原生引擎抽取另有权重。
 
 <a id="behavior"></a>
 
 ## 6. 接入行为、动画、鸣声和菜单
 
-1. **独立控制。** 给每只受控鸟保存物种、实体句柄、生成来源、栖点、当前动作和时间。先验证栖息 → 起飞 → 飞行 → 降落 → 栖息，再按生态增加觅食。翠鸟的 `Watch.h`、`TestFishing.h`、`Feeding.h`、`FlightSheen.h` 和虎鲨道具只适用于对应行为。新鸟没有捕鱼需求时跳过整条链。鱼使用独立的 `gbw_kingfisher_prey.zdr` 和 `.ztyp`，不要占用原版道具槽位。
-2. **逐段看骨架。** [catalog.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/runtime/catalog.py) 在构建时读取本机麻雀动画，当前有 81 个鸟用片段和 3 个翠鸟片段。更换模板时重新索引并过滤人类骨架。用 `更多通用动作 → 选择动作 → 动作编号 → 播放所选动作一次` 以原速看单段。预览鸟关闭 AI，离地 2 米，播一次定格。检查翼根、手腕、脚、头颈和喙。先点 `清除所有测试鸟` 再热加载。
-3. **校准实际行为。** [Clips.h](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/runtime/Clips.h) 分开处理动画和路线时钟。翠鸟振翅 4 倍速，起飞和降落使用截取片段，喂食另有计时。新鸟据参考视频设定翼频、过渡和停顿。分别测试着陆、受惊、任务中断、濒死及引擎接管物理。叼物的鸟还要重新测量咬合点和脚底支点。
-4. **使用可分发的野外录音。** 在 `runtime/call.py`、`Call.h` 和 `Kingfisher.cpp` 的 `Whistle` 分别处理音频、混音和触发条件。记录物种、录音者、来源、授权、截取区间和处理方式。区分 Call 和 Sing，检查飞行、栖息、受惊、捕食时的触发与静音。更新 `.gitignore` 白名单、署名、打包和测试。
+1. **独立控制。** 给每只受控鸟保存物种、实体句柄、生成来源、栖点、当前动作和时间。先验证栖息 → 起飞 → 飞行 → 降落 → 栖息，再按生态增加觅食。`src/runtime/kingfisher/` 下的 `Watch.h`、`TestFishing.h`、`Feeding.h`、`FlightSheen.h` 和虎鲨道具只适用于对应行为。新鸟没有捕鱼需求时跳过整条链。鱼使用独立的 `gbw_kingfisher_prey.zdr` 和 `.ztyp`，不要占用原版道具槽位。
+2. **逐段看骨架。** [catalog.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/runtime/catalog.py) 在构建时读取本机麻雀动画，当前有 81 个鸟用片段和 3 个翠鸟片段。更换模板时重新索引并过滤人类骨架。用 `更多通用动作 → 选择动作 → 动作编号 → 播放所选动作一次` 以原速看单段。预览鸟关闭 AI，离地 2 米，播一次定格。检查翼根、手腕、脚、头颈和喙。先点 `清除所有测试鸟` 再热加载。
+3. **校准实际行为。** [Clips.h](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/src/runtime/Clips.h) 分开处理动画和路线时钟。翠鸟振翅 4 倍速，起飞和降落使用截取片段，喂食另有计时。新鸟据参考视频设定翼频、过渡和停顿。分别测试着陆、受惊、任务中断、濒死及引擎接管物理。叼物的鸟还要重新测量咬合点和脚底支点。
+4. **使用可分发的野外录音。** 录音和署名按物种放在 `assets/audio/` 下。在 `tools/runtime/call.py`、`src/runtime/Call.h` 和 `src/runtime/GrandBirdWatch.cpp` 的 `Whistle` 分别处理音频、混音和触发条件。记录物种、录音者、来源、授权、截取区间和处理方式。区分 Call 和 Sing，检查飞行、栖息、受惊、捕食时的触发与静音。更新 `.gitignore` 白名单、署名、打包和测试。
 5. **调试入口。** 用中文标明鸟种和动作，生成、定位、预览和计数都绑定所选物种。检查地图事件 `kingfisher:perches` 的发送与接收端，防止地图和图标串种。菜单回调只传请求，由游戏脚本线程处理实体。
 
 <a id="guide"></a>
 
 ## 7. 图鉴、照片和双语简介
 
-1. [guide.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/guide.py) 从原版 60 项读取 Birds 顺序，追加所有物种的发现名。以同序哈希更新剧情统计，检查第 22 块的引用和第 46 块的实际数组。保留翠鸟第 61 项，新鸟第 62 项。沿引用回读数量、容量和内容，旧数组残留不能作为验证依据。
-2. [progress_card.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/progress_card.py) 在一次构建中插入所有新卡片。锁定和解锁面板用同一发现名。保留当前网格映射的文件主名 `progressdataset_core_kf_w94sfza`，只输出一份合并数据集。检查 Birds 的末尾和紧邻的下一个分类，确认无错位后再更新成品摘要。不得覆盖整个 `ui_content.rpf`。
-3. 通过 `Kingfisher.cpp::DiscoveryName` 注册标题，通过 [KingfisherGrid.luau](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/kingfisher/KingfisherGrid.luau) 注册独立简介和本地图片。照片用新键和单独路径，支持缺图时显示文字。检查简中与英文、发现前后、雌雄共用、原有卡片未变。当前 `--grid` 只控制可选网格，集合与统计随核心包安装。
+1. [guide.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/guide.py) 从原版 60 项读取 Birds 顺序，追加所有物种的发现名。以同序哈希更新剧情统计，检查第 22 块的引用和第 46 块的实际数组。保留翠鸟第 61 项，新鸟第 62 项。沿引用回读数量、容量和内容，旧数组残留不能作为验证依据。
+2. [progress_card.py](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/tools/progress_card.py) 在一次构建中插入所有新卡片。锁定和解锁面板用同一发现名。保留当前网格映射的文件主名 `progressdataset_core_kf_w94sfza`，只输出一份合并数据集。检查 Birds 的末尾和紧邻的下一个分类，确认无错位后再更新成品摘要。不得覆盖整个 `ui_content.rpf`。
+3. 通过 `src/runtime/GrandBirdWatch.cpp::DiscoveryName` 注册标题，通过 [BirdGuide.luau](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/src/scripts/BirdGuide.luau)（安装名 `KingfisherGrid.luau`）注册独立简介和本地图片。照片用新键和单独路径，支持缺图时显示文字。检查简中与英文、发现前后、雌雄共用、原有卡片未变。当前 `--grid` 只控制可选网格，集合与统计随核心包安装。
 
 </details>
 
@@ -411,7 +411,7 @@ $runner = 'D:\VODKA'
 $tool = 'D:\Tools\vicerpf.exe'
 $names = 'D:\Tools\names.txt'
 $out = Join-Path $PWD ("dist/birds-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-python -B kingfisher/manage.py check --runner $runner --game $game
+python -B tools/manage.py check --runner $runner --game $game
 if ($LASTEXITCODE) { throw 'Verify the existing external installation first.' }
 .\Setup.ps1 -Game $game -Vicerpf $tool -Names $names -Output $out -BuildOnly
 ```
@@ -425,7 +425,7 @@ if ($LASTEXITCODE) { throw 'Verify the existing external installation first.' }
 | 仅中远景模型 | 用 `hot-models` 发布独立且完整的变更代际，再由用户重扫 VFS | `check-models` 核对当前 24 个活动文件及贴图服务。遇到 `skipped_loaded` 且无新版绑定记录，保留旧版，待自然释放后再核对 |
 | 贴图、骨架、共享表、鸣声、图鉴等 | 逐项确认承载方式和热切接口。嵌入插件的录音随插件更新，独立文件按其提供者验证。无安全接口时保留原资源 | 核对提供者、新旧引用及实际回读。VFS 重扫无法恢复失效的贴图服务 |
 
-以上模式均用 `python -B kingfisher/manage.py <模式> --package $out --runner $runner --game $game`。使用与候选包资源清单兼容的当前检查工具，避免沿用旧包中已知会误报的脚本。只选与改动相符的路径。检查结果分开报告。
+以上模式均用 `python -B tools/manage.py <模式> --package $out --runner $runner --game $game`。使用与候选包资源清单兼容的当前检查工具，避免沿用旧包中已知会误报的脚本。只选与改动相符的路径。检查结果分开报告。
 
 - **构建和外置发布**。核对变更清单与发布前一致、保留文件哈希不变、`check` 通过。到这一步只能报告文件状态。
 - **当前进程和绑定**。用 `check-hot` 核对正在运行的进程、插件、菜单、字典、模型和当前贴图服务。新版脚本应回报全部 12 张就绪，且每鸟至少有一张身体及一张羽翼读取记录。`check-log` 单独核对当前进程的贴图读取。日志限额造成证据不足时，注明缺哪几项，不能据此判定文件已损坏。
@@ -433,7 +433,7 @@ if ($LASTEXITCODE) { throw 'Verify the existing external installation first.' }
 
 ### 每种新鸟的合入检查单
 
-- [ ] **构建**　`tests/regression.py`、`runtime/test.cpp`、`test_plugin.cpp`、`test_wild_sites.cpp` 和 `test_perch.cpp` 覆盖现有物种与新鸟、键冲突、清理和卸载。从成品读取各物种记录，按本次清单计数，不照搬历史数字。
+- [ ] **构建**　`tests/regression.py`、`src/runtime/test.cpp`、`src/runtime/test_plugin.cpp`、`src/runtime/test_wild_sites.cpp` 和 `src/runtime/test_perch.cpp` 覆盖现有物种与新鸟、键冲突、清理和卸载。从成品读取各物种记录，按本次清单计数，不照搬历史数字。
 - [ ] **同场外观**　原版麻雀、翠鸟、新鸟同场。分别看 1 倍与 10 倍、近中远距离、正侧背面、雌雄和折翼展翼。无白模、串皮、拉长、脚悬空或旧模型被替换。
 - [ ] **行为**　单片段通过后再看连续起降。飞行、栖息、叫声和受惊符合记录表。切换物种、取消异步生成、清除预览不会改变别的鸟。
 - [ ] **生成**　分别隔离原生池和栖点抽签进行测试。记录池回读、有效点数、抽签数、返回实体及来源。场内已经有目标鸟和完全没有目标鸟两种情况都测。不能用手动生成证明野外生成。

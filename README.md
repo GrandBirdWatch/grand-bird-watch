@@ -61,9 +61,21 @@ Extract the source outside the game directory. Install [PowerShell 7.2+](https:/
 .\Setup.ps1 -BuildOnly -Game 'D:\Games\GTA VI' -Vicerpf 'D:\Tools\vicerpf.exe' -Names 'D:\Tools\names.txt'
 ```
 
-This reads the game files and creates a local package in `dist/Kingfisher`. Choose a fresh folder with `-Output` if that path exists. For a new runner, start with the [dependency and conflict checks](docs/Development.md#integrating-with-a-runner).
+This reads the game files and creates a local package in `dist/Grand-Bird-Watch`. Choose a fresh folder with `-Output` if that path exists. For a new runner, start with the [dependency and conflict checks](docs/Development.md#integrating-with-a-runner).
 
 **Already running the four-bird build?** Keep the receipt in the external runner. Follow the [hot update guide](docs/Development.md#integrating-with-a-runner) to use `hot` and `check-hot` from the new package. Updates preserve your guide setting. The single-species 0.7 build cannot use this migration path. If the runner cannot switch a component live, keep the existing version. Avoid global reloads and leave the game directory untouched.
+
+## Source layout
+
+| Directory | Contents |
+| --- | --- |
+| `src/scripts/` | In-game scripts for Bird ID, the guide, perches and plumage |
+| `src/runtime/`, `src/common/` | Bird behavior, native menus and shared host interfaces |
+| `src/phone/`, `src/progress/` | Native phone and Progress components |
+| `assets/audio/`, `assets/fonts/` | Field recordings by species, supplemental glyphs and credits |
+| `tools/`, `installer/`, `tests/` | Asset generators and build tools, installer and regression tests |
+
+The project started with the Common Kingfisher. Its fishing behavior lives in `src/runtime/kingfisher/`. The build keeps [installed filenames](docs/Development.md#components) such as `Kingfisher.asi` so the runner can recognize existing installations and saved data.
 
 ## Further reading and credits
 
