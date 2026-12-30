@@ -17,6 +17,15 @@ from deploy import (FILES, POOL, checked, digest, outside_game, require, verify_
                     texture_session, verify_pool, verify_species_reads)
 
 ROOT = Path(__file__).resolve().parent
+# Ship the same credits in a local build and in the Windows installer.
+NOTICES = (
+    "LICENSE", "THIRD_PARTY.md", "kingfisher/grid10/LICENSE-VISE.txt",
+    "kingfisher/phone/GBW-Glyphs-OFL.txt", "kingfisher/phone/FontSources.md",
+    "kingfisher/runtime/XC476785.md", "kingfisher/runtime/XC758306.md",
+    "kingfisher/runtime/XC815589.md", "kingfisher/runtime/XC1180530.md",
+    "kingfisher/runtime/XC1136970.md", "kingfisher/runtime/XC1172794.md",
+    "kingfisher/runtime/XC1174967.md", "kingfisher/runtime/XC1104727.md",
+)
 RECEIPT = "Kingfisher-local.json"
 MANIFEST = "Kingfisher-package.json"
 OFFLINE_MANIFEST = "Kingfisher-offline-package.json"
@@ -85,6 +94,8 @@ SINGLE = [{name for name in paths if name not in (PLUMAGE, PHONE_MENU, PHONE_HOM
 LEGACY = [(paths - PREY) | RETIRED for paths in SINGLE]
 MIN_VISE = (0, 9, 5)
 HOSTS = {"vodka.exe": "VODKA", "larp.exe": "LMB"}
+RELOAD_HINT = ("If a switch is pending, use Grand Bird Watch > Mod maintenance > "
+               "Reload Grand Bird Watch only (只重载观鸟模组, formerly Reload GBW Only). Avoid global reload.")
 # Only this same-size card change is safe to publish over a mounted stream.
 TITLE_ONLY_GRID = "e5e3ee448d0064725417286297bc1b9df6bec555bc5198e97ab41b488330d11a"
 DESCRIPTION_GRID = "0baedbb23bd785353deffbb818fb5f33e8f65bdb3917a063cf46ba691027f009"
@@ -141,16 +152,12 @@ def package(folder):
     require(not any(os.path.lexists(folder / f) for f in (RECEIPT, MANIFEST, OFFLINE_MANIFEST, *HOSTS)),
             "Package only a fresh build directory outside the runner")
     hashes(folder, ALL)
-    for name in ("LICENSE", "THIRD_PARTY.md", "VERSION", "README.md", "README.zh-CN.md"):
-        shutil.copyfile(ROOT.parent / name, checked(folder, name))
-    docs = ("kingfisher/phone/GBW-Glyphs-OFL.txt", "kingfisher/phone/FontSources.md",
-            "docs/art/grand-bird-watch-poster-v3.png", "docs/Gameplay.md", "docs/BirdID.zh-CN.md", "docs/FieldTest.zh-CN.md", "docs/MotionReferences.zh-CN.md", "docs/Development.md", "docs/Adding-a-bird.zh-CN.md",
-            "kingfisher/runtime/XC476785.md", "kingfisher/runtime/XC758306.md", "kingfisher/runtime/XC815589.md",
-            "kingfisher/runtime/XC1180530.md", "kingfisher/runtime/XC1136970.md",
-            "kingfisher/runtime/XC1172794.md", "kingfisher/runtime/XC1174967.md", "kingfisher/runtime/XC1104727.md")
+    docs = ("VERSION", "README.md", "README.zh-CN.md", "docs/art/grand-bird-watch-poster-v3.png",
+            "docs/Gameplay.md", "docs/BirdID.zh-CN.md", "docs/FieldTest.zh-CN.md",
+            "docs/MotionReferences.zh-CN.md", "docs/Development.md", "docs/Adding-a-bird.zh-CN.md")
     release_notes = sorted(p.relative_to(ROOT.parent).as_posix()
                            for p in (ROOT.parent / "docs/releases").glob("*.md"))
-    for name in (*docs, *release_notes):
+    for name in (*NOTICES, *docs, *release_notes):
         dest = checked(folder, name)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT.parent / name, dest)
@@ -715,7 +722,7 @@ def live_status(root, records, version=None):
     print(f"VISE session: pid={pid}, {latest or 'missing GBW startup record'}")
     if version:
         if f"kingfisher: {version.lower()} spawn tls slot " not in latest:
-            problems.append(f"Waiting for {version}. Use Reload GBW Only (alpha.6) or 只重载观鸟模组 (alpha.7). Avoid global reload.")
+            problems.append(f"Waiting for {version}. {RELOAD_HINT}")
         elif not re.search(rf"\bpid={pid}\b", latest):
             problems.append("GBW startup PID does not match this running session")
         else:
@@ -787,6 +794,10 @@ def manage(mode, runner, package_dir=ROOT, grid=False, game=None, manual_bootstr
                 require(all(old[alias] == full[n] for n, alias in active_lods(old).items()),
                         "The registered model generation differs from this package")
                 if mode == "check-hot":
+                    # The phone needs the matching atlas even without Progress.
+                    # Its immutable path can be added, never overwritten via HOT.
+                    require(old.get(GLYPHS) == full[GLYPHS],
+                            f"Bird ID glyph atlas is missing from the receipt or differs from this package: {GLYPHS}")
                     require(all(old.get(n) == full[n] for n in (*HOT, *MOTIONS)
                                 if n in paths or n in MOTIONS or n in (PLUMAGE, PHONE_MENU, PHONE_HOME, PHONE)),
                             "Plugin, scripts or motion files differ from this package")
@@ -867,7 +878,7 @@ def manage(mode, runner, package_dir=ROOT, grid=False, game=None, manual_bootstr
             if mode == "update" and hot and (records.keys() - old.keys()) & (MOTIONS | MODEL_LAYERS):
                 print("Staged independent stream assets. Use VISE VFS > Rescan mods/ & mods/stream/.")
                 if records[PLUGIN] != old[PLUGIN]:
-                    print("Use Grand Bird Watch > Reload GBW Only (alpha.6) or 只重载观鸟模组 (alpha.7). Avoid global reload.")
+                    print(RELOAD_HINT)
                 print("Verify model bindings with check-models." if models_only else
                       "Verify bindings, texture provider and plugin version with check-hot.")
             elif mode == "update" and (set(old) in SINGLE + LEGACY or any(
@@ -877,7 +888,7 @@ def manage(mode, runner, package_dir=ROOT, grid=False, game=None, manual_bootstr
                 print("GBW staged only. Pending user-controlled reload. Texture provider remains disconnected.")
             elif mode == "update":
                 if records[PLUGIN] != old[PLUGIN]:
-                    print("Use Grand Bird Watch > Reload GBW Only (alpha.6) or 只重载观鸟模组 (alpha.7). Avoid global reload.")
+                    print(RELOAD_HINT)
                 if old.get(GRID[0]) != records.get(GRID[0]):
                     print("Close Progress, use VISE VFS > Rescan mods/ & mods/stream/, then reopen Birds.")
                 print("Luau scripts use the script watcher.")

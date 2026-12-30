@@ -12,6 +12,13 @@ for the clipped view, and the snapshot loop adapted from [VISE 1.1.0 world_helpe
 The model identifiers come from [VISE ped_catalog_data.hpp](https://github.com/letilav0/VISE/blob/v0.9.5/plugins/vise-menu/src/ped_catalog_data.hpp),
 derived from [ACDevkit/Kerosene](https://github.com/ACDevkit/Kerosene) under the MIT license below.
 
+## Phone fonts
+
+The supplemental Bird ID glyph atlas uses subsets of Noto Sans Medium
+and Noto Sans CJK SC Medium under the [SIL Open Font License 1.1](kingfisher/phone/GBW-Glyphs-OFL.txt).
+Keep that notice with copies of the atlas. [Font sources and versions](kingfisher/phone/FontSources.md)
+identify both typefaces. The game supplies the native HUD and menu fonts.
+
 ## VISE
 
 The Bird ID Home companion in `kingfisher/phone/GBWHome15.cpp` adapts the phone binding lookup and UI lock protocol from [VISE 1.1.0 game_ui.cpp](https://github.com/letilav0/VISE/blob/v1.1.0/core/src/game_ui.cpp). The [VISE MIT license](kingfisher/grid10/LICENSE-VISE.txt) covers this code.
@@ -62,6 +69,10 @@ The linked notes document sources, edits, dates and original checksums. Retain
 these notes with the recordings. No endorsement is implied.
 
 ## Local inputs
+
+The local name list used with vicerpf includes entries from
+[GTA6-StringsDatabase](https://github.com/OpenVI-CE-Team/GTA6-StringsDatabase)
+by OpenVI-CE. The name list is a separate build input.
 
 The game, VODKA, VISE, vicerpf, Python dependencies and Zig have separate
 terms. This source distribution contains no extracted game models, textures,

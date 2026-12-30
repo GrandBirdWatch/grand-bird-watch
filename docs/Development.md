@@ -32,10 +32,24 @@ behavior in a simulated host. These checks do not establish in-game appearance.
 
 For an offline build, first install the dependencies in `requirements.txt`,
 supply Zig 0.14.1 and unpack [VISE v0.9.5](https://github.com/letilav0/VISE/tree/v0.9.5)
-under `build/deps/VISE-0.9.5`. Pass `-UseSystemPython -Zig D:\Tools\zig.exe`
+under `build/deps/VISE-0.9.5`. Save the [VISE 1.1.0 Luau validator](https://raw.githubusercontent.com/letilav0/VISE/e447e6cd609ea392f3ad6ba88ffd07c0f780cb84/scripts/validate-luau-scripts.py)
+as `build/deps/validate-luau-scripts-1.1.0.py`. The build checks its digest
+and uses the 1.0.2.1 profiles from the pinned SDK. This validates both the
+legacy nearby-ped path and the optional pool snapshot calls in Bird ID.
+Pass `-UseSystemPython -Zig D:\Tools\zig.exe`
 to Setup. Choose a fresh output directory with `-Output dist/next`.
 The build uses the VISE source tree for SDK headers, stream tools and the
 task helper. It only patches a generated task helper in `build/kf-runtime`.
+
+### Model names
+
+Use a local name list built by vicerpf for your game version. If a build reports
+`--join: no model` for the falcon, check the input file. A list containing only
+`crb_falcon_peregrineamerican_m_00_body_00+hi.#dd` can miss the model.
+The working list includes the bare stem `crb_falcon_peregrineamerican_m_00_body_00+hi`.
+Use `names build` with a fresh output path outside the game. This keeps
+your existing list intact. vicerpf normally includes a public name list
+in the search. Its `--offline` option limits the search to local inputs.
 
 ## Components
 
@@ -128,7 +142,7 @@ Keep old generations on the receipt until all their readers are gone. The
 updater verifies ownership, stages new assets and publishes the ASI last.
 Only new stream assets need **Rescan mods/ & mods/stream/** in VISE VFS.
 Confirm their registrations before switching the plugin. The global plugin
-reload can disconnect the open texture pool. Use **Grand Bird Watch → 只重载观鸟模组**
+reload can disconnect the open texture pool. Use **Grand Bird Watch → Mod maintenance → Reload Grand Bird Watch only**
 for a targeted request when the running plugin supports it. The script
 watcher handles Luau. When a targeted update is unavailable, preserve the
 plugin. Use `hot-models` and `check-models` for a compatible model generation.
@@ -157,7 +171,35 @@ A matching installed table can be reused during an update without the cache.
 VISE 0.9.x still reads six merged loose files and an optional merged Progress
 dataset through VFS. These paths remain exclusive.
 
-## Historical Windows installer
+### Checking a four-bird update
+
+Point `$package` at the new local build. These examples use PowerShell from
+the source root. Use the actual external runner and game paths on your system.
+
+```powershell
+$package = '.\dist\Kingfisher'
+$runner = 'D:\VODKA'
+$game = 'D:\Games\GTA VI'
+python -B "$package\manage.py" check --runner $runner --game $game
+```
+
+Proceed only if the installed files match the receipt and the runner can
+switch the affected components. Keep the existing grid choice. The standard
+manager does not support the separate Tequila Native package or a live
+migration from a 0.7 installation.
+
+```powershell
+python -B "$package\manage.py" hot --runner $runner --game $game
+```
+
+Follow the component-specific steps above if the tool reports a pending
+binding. Once the provider has picked up the update, verify the active session.
+
+```powershell
+python -B "$package\manage.py" check-hot --runner $runner --game $game
+```
+
+## Windows installer archives
 
 This section documents archive contents for maintainers. Keep the existing
 runner on the hot update path above. The archive launcher can select legacy
@@ -190,10 +232,19 @@ For GitHub Releases, publish the source ZIP. Players build from it with
 Publish only the tracked source tree. Run the installer tests and review
 `git ls-files` before creating a source release. Exclude generated assets,
 archives, map coordinates, tools, photos, private recordings and local logs.
-Keep the five licensed XC excerpts and their attribution notes. The GPL
+Keep the ten licensed WAV excerpts, their eight XC attribution notes,
+the supplemental glyph atlas and its SIL OFL notice. The GPL
 license applies to project code. See [notices](../THIRD_PARTY.md) for
 separately licensed material.
 
 ```powershell
-git archive --format=zip --prefix=Kingfisher/ -o ../Kingfisher-source.zip HEAD
+$version = (Get-Content -LiteralPath VERSION -Raw).Trim()
+$name = "Grand-Bird-Watch-$version"
+$out = "dist/releases/$version"
+New-Item -ItemType Directory -Path $out -ErrorAction Stop | Out-Null
+git archive --format=zip --prefix="$name/" -o "$out/$name-source.zip" HEAD
+python -B installer/build.py --launcher-only --python-embed build/deps/python-3.12.10-embed-amd64.zip --output "$out/$name-Windows-Launcher.zip"
+Get-FileHash -Algorithm SHA256 -LiteralPath "$out/$name-source.zip","$out/$name-Windows-Launcher.zip" |
+    ForEach-Object { $_.Hash.ToLowerInvariant() + '  ' + (Split-Path $_.Path -Leaf) } |
+    Set-Content -Encoding ascii -LiteralPath "$out/SHA256SUMS.txt"
 ```

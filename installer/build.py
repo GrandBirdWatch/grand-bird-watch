@@ -20,13 +20,11 @@ def assemble(output, runtime, package=None):
         "Install Grand Bird Watch.cmd": HERE / "Install Grand Bird Watch.cmd",
         "app/install.py": HERE / "install.py",
         "INSTALL.txt": HERE / "INSTALL.txt",
-        "LICENSE": ROOT / "LICENSE",
-        "THIRD_PARTY.md": ROOT / "THIRD_PARTY.md",
+        "VERSION": ROOT / "VERSION",
     }
     for name in ("manage.py", "deploy.py", "textures.py", "table_delta.py", "flock.py"):
         files[f"app/{name}"] = k.ROOT / name
-    for name in ("kingfisher/runtime/XC476785.md", "kingfisher/runtime/XC758306.md", "kingfisher/runtime/XC815589.md",
-            "kingfisher/runtime/XC1180530.md", "kingfisher/runtime/XC1136970.md"):
+    for name in k.NOTICES:
         files[name] = ROOT / name
 
     for name in ("docs/FieldTest.zh-CN.md", "docs/MotionReferences.zh-CN.md"):

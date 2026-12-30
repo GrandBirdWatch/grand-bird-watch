@@ -1,31 +1,43 @@
-Grand Bird Watch for GTA VI (Windows x64)
+Grand Bird Watch for GTA VI (Windows x64, story mode)
+======================================================
 
-Extract the entire ZIP outside the game. Select the runtime folder containing
-vodka.exe or native LMB 0.9.1 larp.exe. The VISE entry DLL belongs beside the
-executable. The Progress card is enabled on first install.
-Dependencies and conflicts are checked before any files are installed.
-The complete offline ZIP includes the verified mod files and needs no
-separate download, local cache, compiler or Python installation.
+The public Windows Launcher includes the installer and CPython.
+It needs a local four-bird build produced from the matching source ZIP.
+The VERSION file beside this guide identifies the release.
+Keep the source, the extracted launcher and the runner outside the game.
 
-The launcher-only ZIP is for use with an existing local build. Pass its
-location with --package. Keep complete ZIPs with game-derived files private.
+Use the external folder containing vodka.exe or native LMB 0.9.1 larp.exe.
+The active VISE entry DLL belongs beside the executable. The separate
+Tequila Native port has its own updater.
 
-Install Grand Bird Watch.cmd --runner "D:\VODKA" --game "D:\Games\GTA VI"
-Install Grand Bird Watch.cmd check-deps --runner "D:\VODKA"
-Install Grand Bird Watch.cmd check --runner "D:\VODKA"
-Install Grand Bird Watch.cmd hot --runner "D:\LMB"
-Install Grand Bird Watch.cmd check-hot --runner "D:\LMB"
+For a compatible four-bird installation, check the runner and receipt
+before staging changes. These examples use PowerShell from the extracted
+launcher directory. Replace both example directories and the build path.
 
-The optional --no-grid switch skips the Progress card for a fresh install.
-With an existing receipt, the installer stages supported hot updates and
-keeps the installed grid selection. Use the dedicated GBW reload and confirm
-with check-hot. An unsupported transition leaves the previous version intact.
+$tool = '.\Install Grand Bird Watch.cmd'
+$runner = 'D:\VODKA'
+$game = 'D:\Games\GTA VI'
+$package = 'D:\Birds\dist\Kingfisher'
 
-The game folders are read-only. VODKA may use a data/ttdb junction for reads.
-Native LMB uses its configured game directory. The installer writes only to
-the external runner.
+& $tool check-deps --runner $runner
+& $tool check --runner $runner --game $game
 
-Source and usage notes
+Continue only after both checks pass and the affected components can
+switch live. Use the new build and keep your existing receipt.
+
+& $tool hot --runner $runner --game $game --package $package
+
+Follow the component-specific guidance printed by the tool. The previous
+guide setting is preserved. After the live switch, verify the session.
+
+& $tool check-hot --runner $runner --game $game --package $package
+
+If the existing setup is incompatible, keep it in place. Do not use a
+global reload or write to the game directory. Keep complete packages
+containing game-derived files private.
+
+Build instructions and release notes
 https://github.com/GrandBirdWatch/grand-bird-watch
 
-The included CPython runtime has its own licence in runtime/LICENSE.txt.
+The CPython licence is in runtime/LICENSE.txt. See THIRD_PARTY.md for
+the project credits and separately licensed material.

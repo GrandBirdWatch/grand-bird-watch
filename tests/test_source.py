@@ -54,6 +54,20 @@ class Source(unittest.TestCase):
         for name in ("README.md", "README.zh-CN.md"):
             self.assertIn(f"]({POSTER})", (ROOT / name).read_text(encoding="utf-8"))
 
+    def test_release_docs_match_the_source_version(self):
+        version = (ROOT / "VERSION").read_text().strip()
+        notes = f"docs/releases/v{version}.md"
+        for name in ("README.md", "README.zh-CN.md", notes):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            for suffix in ("source.zip", "Windows-Launcher.zip"):
+                self.assertIn(f"Grand-Bird-Watch-{version}-{suffix}", text)
+            self.assertIn("SHA256SUMS.txt", text)
+            if name != notes:
+                self.assertIn(f"]({notes})", text)
+                for link in re.findall(r"\]\(([^)]+)\)", text):
+                    if not link.startswith(("#", "https://")):
+                        self.assertTrue((ROOT / link.split("#")[0]).is_file(), link)
+
     def test_recordings(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)

@@ -19,3 +19,14 @@ foreach ($file in 'plugins/vise-menu/src/scarlett_runtime.cpp','scripts/stream-a
         throw "Missing VISE 0.9.5 build input $file"
     }
 }
+
+# Bird ID uses nearby peds on 0.9.5 and optional pool snapshots on newer
+# hosts. Only the script validator needs the 1.1.0 built-in signatures.
+$validator = Join-Path $dep 'validate-luau-scripts-1.1.0.py'
+if (-not (Test-Path -LiteralPath $validator)) {
+    $uri = 'https://raw.githubusercontent.com/letilav0/VISE/e447e6cd609ea392f3ad6ba88ffd07c0f780cb84/scripts/validate-luau-scripts.py'
+    Invoke-WebRequest -Uri $uri -OutFile $validator
+}
+if ((Get-FileHash -LiteralPath $validator).Hash -ne '192CDA7C51BAC8E2AC30DAF59CDF8A86B230D03B81C9F21F5D44C71972DE5D75') {
+    throw 'Unexpected VISE 1.1.0 Luau validator. Verify the build input before use.'
+}

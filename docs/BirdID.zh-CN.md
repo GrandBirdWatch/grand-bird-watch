@@ -191,22 +191,26 @@ PID 39380，日志第 7462–7541 行先出现夜鹰栖息鸣声，手机尚未�
 
 ### 离线回归与只读检查
 
-工作区开发工具使用 VISE 1.1.0 SDK 和 Zig 0.14.1。构建测试将模组自有控制器副本映射到独立的测试进程，不执行其入口。使用两代模拟播放状态核对事件二进制布局、释放和重新绑定。脚本测试再回放此事件。无当前会话时，`tequila_update.py --preview` 只在工作区演练。已发布的成品使用以下检查。
+标准版按[构建说明](Development.md#build-and-test)准备 VISE 0.9.5 源码与依赖。另将 `$luau` 指向本机 Luau CLI，`$zig` 指向 Zig 0.14.1。可在没有游戏会话时运行以下检查。
 
 ```powershell
 python -B tests/regression.py
-python -B kingfisher/phone/check_ui.py
-python -B kingfisher/phone/build_menu.py --zig "../npc-insults-to-compliments/build/zig-0.14.1/ziglang/zig.exe"
-python -B kingfisher/phone/build_home.py --zig "../npc-insults-to-compliments/build/zig-0.14.1/ziglang/zig.exe"
-python -B kingfisher/phone/build_home.py --standard --zig "../npc-insults-to-compliments/build/zig-0.14.1/ziglang/zig.exe"
-python -I -B -X utf8 kingfisher/phone/build_menu17.py
+python -B -X utf8 kingfisher/phone/check_ui.py --luau "$luau"
+python -B kingfisher/phone/build_home.py --standard --zig "$zig"
 python -I -B -X utf8 kingfisher/phone/locale_hashes.py --check
-python -I -B -X utf8 kingfisher/phone/build_locale18.py
-python -I -B -X utf8 kingfisher/phone/build_menu20.py
-python -I -B -X utf8 kingfisher/phone/test_glyph20.py
+```
+
+下列检查仅适用于保留了旧控制器、两代菜单组件、播放事件样本和 VISE 1.1.0 SDK 的 Tequila Native 维护工作区。公开源码包不含这些本机输入。模拟宿主在独立测试进程中核对组件，脚本测试回放鸣声事件。`--preview` 在工作区演练交接，`--check` 只读检查匹配版本的当前会话。`$runner` 指向该专用适配包所在的外置目录。
+
+```powershell
+python -B kingfisher/phone/build_menu.py --zig "$zig"
+python -B kingfisher/phone/build_home.py --zig "$zig"
+python -I -B -X utf8 kingfisher/phone/build_menu17.py --zig "$zig"
+python -I -B -X utf8 kingfisher/phone/build_locale18.py --zig "$zig"
+python -I -B -X utf8 kingfisher/phone/build_menu20.py --zig "$zig"
+python -I -B -X utf8 kingfisher/phone/test_glyph20.py --zig "$zig"
 python -I -B -X utf8 kingfisher/phone/tequila_update.py --preview
-$runner = "$HOME/Downloads/Compressed/tequila-win64"
-python -B -X utf8 kingfisher/phone/check_ui.py --script "$runner/scripts/KingfisherBirdID_App000000000020.luau" --voice-event build/birdid/voice7/event.hex --lib "$runner/scripts/lib" --mods "$runner/mods"
+python -B -X utf8 kingfisher/phone/check_ui.py --luau "$luau" --script "$runner/scripts/KingfisherBirdID_App000000000020.luau" --voice-event build/birdid/voice7/event.hex --lib "$runner/scripts/lib" --mods "$runner/mods"
 python -B -X utf8 kingfisher/phone/build_sections.py
 python -B -X utf8 kingfisher/phone/build_sections10.py
 python -I -B -X utf8 kingfisher/grid10/build.py

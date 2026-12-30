@@ -19,15 +19,21 @@ VISE 0.9.5 的 `core/src/kit_atlas.cpp` 从游戏字体选取 ASCII 和 27 个�
 
 ## 从项目根目录验证
 
-构建环境为 Python、Pillow 11.0.0、FreeType 2.13.3、fontTools 4.53.1、vicerpf 0.7.0。把上述两个字体放在 `$out` 中，`$game` 指向只读游戏根目录，`$vr` 指向 vicerpf 可执行文件。`check_legacy.py` 可用 `--luau` 和 `--lib` 指定 Luau CLI 与 0.9.5 的 `scripts/lib`。
+标准构建直接使用仓库中的图集。仅在重新生成或核对字形时，才需要两个字体文件和 fontTools。复现环境为 Python 3.12、Pillow 11.0.0、FreeType 2.13.3、zlib 1.2.13、fontTools 4.53.1、vicerpf 0.7.0。
+
+把上述字体放在 `build/birdid/fonts`，将 `$game` 设为只读游戏根目录，`$vr` 和 `$luau` 分别设为 vicerpf、Luau CLI 的可执行文件路径。默认使用 `build/deps/VISE-0.9.5/scripts/lib`，也可通过 `--lib` 指定。
 
 ```powershell
 $tools = 'kingfisher/phone'
-$out = 'build/birdid/language18/research'
+$out = 'build/birdid/glyph-check'
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 python -I -B -X utf8 "$tools/audit_keys.py" --game "$game" --tool "$vr" --out "$out/key_counts.json"
-python -I -B -X utf8 "$tools/make_legacy.py" --game "$game" --tool "$vr" --labels "$out/key_counts.json" --out "$out" --fonts "$out"
-python -I -B -X utf8 "$tools/check_legacy.py" --game "$game" --tool "$vr" --labels "$out/key_counts.json" --out "$out" --embedded
+python -I -B -X utf8 "$tools/make_legacy.py" --game "$game" --tool "$vr" --labels "$out/key_counts.json" --out "$out" --fonts 'build/birdid/fonts'
+python -I -B -X utf8 "$tools/check_legacy.py" --game "$game" --tool "$vr" --labels "$out/key_counts.json" --out "$out" --luau "$luau" --embedded
 ```
 
-`audit_keys.py` 只保留标签键、计数和长度。`make_legacy.py` 从各语言所需的字符生成图片与 `legacy.luau`。两者经校验后一起纳入标准版。`--embedded` 会检查完整嵌入片段是否与脚本相符。初版数据在 13 种语言中每种均有 60 条进度鸟名、7 条进度外原生鸟名和 4 条通用提示。最长文本为 71 个 UTF-8 字节。墨西哥西语键 `0xE992EE83` 带零宽空格，手机绘制时略过。离线测试对 2181 个样本分别检查三种对齐与宽度，核对 UV、透明边缘、原生贴图调用、图集加载失败、三次提供者更换及新版绕过。实机字形、流畅度和绑定状态需独立验收。
+`audit_keys.py` 只保留标签键、计数和长度，覆盖 13 种语言各 60 条进度鸟名、7 条进度外原生鸟名和 4 条通用提示。墨西哥西语键 `0xE992EE83` 带零宽空格，手机绘制时略过。
+
+`make_legacy.py` 合并脚本内嵌字表和当前用字。Bird ID 20 的 2142 个测试样本需要 900 个补充字形。工具保留已移至原生提示的 5 个旧字形，以复现全部 905 个槽位。`--embedded` 对照手机脚本中的完整代码片段和仓库中的 PNG。预期 SHA-256 为 `f7a5933382edd2c0860078246129b08bd5cb2f5d522edcfe7585d45aac27763b`。
+
+离线测试还核对三种对齐和宽度、UV、透明边缘、原生贴图调用、图集加载失败、三次提供者更换及新版绕过。实机字形、流畅度和绑定状态需独立验收。

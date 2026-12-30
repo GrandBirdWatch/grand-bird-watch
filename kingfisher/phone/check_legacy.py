@@ -28,6 +28,9 @@ legacy=(args.out/"legacy.luau").read_text("utf8")
 source=args.script.read_text("utf-8-sig")
 if args.embedded:
     assert legacy.strip() in source,"Check the precise embedded script"
+    published=here/path.name
+    assert published.read_bytes()==path.read_bytes(),"Generated PNG differs from the shipped atlas"
+    print("PASS embedded script and published PNG",meta["sha256"])
 alpha=Image.open(path)
 assert alpha.size==(2048,1024) and alpha.mode=="RGBA"
 assert all(c==(255,255) for c in alpha.getextrema()[:3])

@@ -79,7 +79,12 @@ def png(alpha):
 
 def build(args):
     fonts=[font(args.fonts/name,size) for name,size in zip(FONTS,(36,32))]
-    chars=sorted(set("".join(phrases(args)))-BASE-INVISIBLE)
+    # Retain published glyphs when a label moves to native HUD rendering.
+    # Dropping unused letters would shift later UVs and change the atlas key.
+    script=args.script.read_text("utf-8-sig")
+    embedded=re.search(r'^[ \t]*local chars = "([^"\n]+)"',script,re.M)
+    required=set("".join(phrases(args)))-BASE-INVISIBLE
+    chars=sorted(required.union(embedded[1] if embedded else ""))
     assert len(chars)<=PER_ROW*(H//CH),len(chars)
     alpha=bytearray(W*H)
     widths=[]

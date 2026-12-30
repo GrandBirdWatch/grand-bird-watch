@@ -62,5 +62,7 @@ foreach ($clip in (Get-Content -LiteralPath "$flock/motion-files.txt")) {
 & "$PSScriptRoot/runtime/build.ps1" -Game $Game -Vicerpf $Vicerpf -Names $Names -Package $Output -Zig $Zig
 Invoke-BirdBuildTool python @("-B","$PSScriptRoot/progress_card.py","--game",$Game,
     "--tool",$Vicerpf,"--names",$Names,"--out",$Output)
-Invoke-BirdBuildTool python @("-B","$vise/scripts/validate-luau-scripts.py","$Output/scripts","--strict","--check")
+Invoke-BirdBuildTool python @("-I","-B","$root/build/deps/validate-luau-scripts-1.1.0.py","$Output/scripts",
+    "--natives","$vise/profiles/natives.1.0.2.1.json","--patches","$vise/docs/ragetools-pr-patches.json",
+    "--strict","--check")
 Invoke-BirdBuildTool python @("-B","$PSScriptRoot/manage.py","package","--package",$Output)

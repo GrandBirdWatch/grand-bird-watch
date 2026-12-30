@@ -280,6 +280,25 @@ class Installer(unittest.TestCase):
             self.call("install")
         self.assertFalse((self.runner / k.RECEIPT).exists())
 
+    def test_public_launcher_has_notices_and_no_local_game_data(self):
+        from installer import build as archive
+
+        folder = self.runner.parent
+        embedded = folder / "python-embed.zip"
+        with ZipFile(embedded, "w") as runtime:
+            runtime.writestr("python.exe", b"fixture runtime")
+        output = folder / "Windows-Launcher.zip"
+        with patch.object(archive, "PYTHON_SHA256", k.digest(embedded)):
+            archive.assemble(output, embedded)
+        with ZipFile(output) as launcher:
+            self.assertFalse(any(n.startswith(("package/", "mods/", "plugins/", "scripts/"))
+                                 for n in launcher.namelist()))
+            credits = {f"kingfisher/runtime/{p.stem.split('-')[0]}.md"
+                       for p in (archive.ROOT / "kingfisher/runtime").glob("XC*.wav")}
+            for name in credits | {"VERSION", "LICENSE", "THIRD_PARTY.md", "kingfisher/grid10/LICENSE-VISE.txt",
+                                   "kingfisher/phone/GBW-Glyphs-OFL.txt", "kingfisher/phone/FontSources.md"}:
+                self.assertEqual(launcher.read(name), (archive.ROOT / name).read_bytes())
+
     def test_offline_zip_installs_without_table_cache(self):
         from installer import build as archive
 
@@ -293,6 +312,7 @@ class Installer(unittest.TestCase):
         extracted = self.runner.parent / "extracted"
         with ZipFile(output) as installer:
             self.assertIn("Install Grand Bird Watch.cmd", installer.namelist())
+            self.assertTrue(set(k.NOTICES) <= set(installer.namelist()))
             self.assertNotIn(f"package/{k.MANIFEST}", installer.namelist())
             installer.extractall(extracted)
         for base in self.cache.iterdir():
@@ -741,6 +761,43 @@ class Installer(unittest.TestCase):
             self.call("hot")
         after = k.verified(self.runner, k.RECEIPT)
         self.assertEqual({n for n in after if after[n] != before.get(n)}, {k.GLYPHS})
+
+    @patch.object(k, "live_status")
+    def test_check_hot_requires_the_packaged_glyph_atlas(self, live):
+        # A valid live session and a matching phone script cannot attest to
+        # the separately installed atlas, even with the Progress grid off.
+        (self.pkg / "VERSION").write_text("current", encoding="utf8")
+        self.call("install", grid=False)
+        receipt = self.runner / k.RECEIPT
+        atlas = self.runner / k.GLYPHS
+        old = k.verified(self.runner, k.RECEIPT)
+        self.call("check-hot")
+        live.assert_called_once_with(self.runner, old, "current")
+
+        atlas.write_bytes(b"earlier atlas")
+        with self.assertRaisesRegex(ValueError, "Missing or modified"):
+            self.call("check-hot")
+        old[k.GLYPHS] = k.digest(atlas)
+        receipt.write_bytes(k.encode(old))
+        self.call("check-models")
+        with self.subTest("valid receipt for an earlier atlas"):
+            with self.assertRaisesRegex(ValueError, "glyph atlas"):
+                self.call("check-hot")
+        with self.assertRaisesRegex(ValueError, "No safe live binding"):
+            self.call("hot")
+        self.assertEqual(k.verified(self.runner, k.RECEIPT), old)
+
+        del old[k.GLYPHS]
+        receipt.write_bytes(k.encode(old))
+        atlas.unlink()
+        self.call("check")
+        with self.subTest("older receipt without an atlas"):
+            with self.assertRaisesRegex(ValueError, "glyph atlas"):
+                self.call("check-hot")
+        with patch.object(k, "offline", side_effect=AssertionError):
+            self.call("hot")
+            self.call("check-hot")
+        self.assertEqual(atlas.read_bytes(), (self.pkg / k.GLYPHS).read_bytes())
 
     def test_phone_upgrade_requires_owned_paths_but_no_plugin_change(self):
         for grid in (False, True):
