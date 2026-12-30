@@ -1,4 +1,4 @@
-"""Publish Bird ID 16 and the native menu fix alongside Home 15 through VISE watchers.
+"""Publish Bird ID 20 and its native menu through the targeted file watchers.
 
 The default is read-only. The existing native controller version stays in
 GBW.json so session.py can still match its live TLS and material records.
@@ -19,15 +19,16 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 MANUAL = ROOT.parent / "build/tequila-072/universal/all-mods-manual/Tequila原生PC/观鸟"
-OUT = ROOT / "dist/GBW-Bird-ID-Tequila-v16-Menu17"
+OUT = ROOT / "dist/GBW-Bird-ID-Tequila-v20"
 HOME = "plugins/GBWHome15.asi"
 GUARD = "plugins/KingfisherMenu17.asi"
-TRANSITION = ROOT / "build/birdid/v17/transition"
+LOCALE = "plugins/GBWLocale18.asi"
+TRANSITION = ROOT / "build/birdid/v20/transition"
 LAB = ROOT / "build/birdid"
 ARCHIVE = "GrandBirdWatch-Tequila.zip"
 ASI = "plugins/Kingfisher.asi"
 CONTROLLER = "0f513f794e22a1b554ebde9ff5a468e093f58213294af4341c7a2aa7b6360707"
-PHONE = "scripts/KingfisherBirdID_App000000016.luau"
+PHONE = "scripts/KingfisherBirdID_App000000000020.luau"
 MENU = "plugins/GBWPhone8.asi"
 EVENTS = "plugins/GBWCalls7.asi"
 GRID = "plugins/GBWGrid.asi"
@@ -35,15 +36,16 @@ GRID_ASSET = "plugins/GBWAssets/grid/progressdataset_core_kf_w94sfza.zmt"
 SECTIONS = "plugins/GBWSections9.asi"
 COMPANION = "plugins/GBWSections10.asi"
 GRID10 = "plugins/GBWGrid10.asi"
-ADDITIONS = (GUARD, PHONE)
-RESIDENT = "scripts/KingfisherBirdID_App00000014.luau"
-RESIDENTS = {RESIDENT: "8d3eac42d19dcb73a487f77a28ad74efe0278d807b3c0c4b76d4e44203e2cd4a"}
-OLD_MANAGER = "b3f8a310287b2ccac55396ee6dd171b3f231f569836f89644e62568f312df641"
-OLD_ZIP = "0d368d71238cd0ce31d21a8b4ba5241590bf16ae5ee7e01b88c0766090d6c25c"
+PAGES = "plugins/KingfisherMenu20.asi"
+ADDITIONS = (PAGES, PHONE)
+RESIDENT = "scripts/KingfisherBirdID_App00000000019.luau"
+RESIDENTS = {RESIDENT: "9c47a117e04a21705b7707fb9b9ffba59b11003609b72413f178bdf8782d6889"}
+OLD_MANAGER = "2aa9b69b31dd67b6ea710ebfae41f7ee857475fae69e66ccacad4330d179d37f"
+OLD_ZIP = "b16d83d85e16956d3a69b1f0e4ca30ba866313101f04822c8ad43cb5e8730060"
 VERSION = "0.8.0-alpha.10+tequila.5"
-PHONE_VERSION = 16
+PHONE_VERSION = 20
 CAPACITY = 30
-BASE = LAB / "tequila-v14-home15-base"
+BASE = LAB / "tequila-v19-base"
 HOST_VERSION = "0.8.2"
 HOST_BUILD = "dc9231d5cbbd-20261229012030"
 HOST_FILES = (
@@ -105,9 +107,9 @@ def manager_code(pin, count):
     raw = (BASE / "manage.py").read_bytes()
     need(sha(raw) == OLD_MANAGER, "观鸟管理工具基线已变化")
     code = raw.decode("utf8")
-    allowed = repr(HOME) + ","
-    for before, after in ((OLD_ZIP, pin), ("==103 and", f"=={count} and"),
-                          (allowed, allowed + repr(GUARD) + ",")):
+    allowed = repr(LOCALE) + ","
+    for before, after in ((OLD_ZIP, pin), ("==105 and", f"=={count} and"),
+                          (allowed, allowed + repr(PAGES) + ",")):
         need(code.count(before) == 1, "管理工具基线变化")
         code = code.replace(before, after)
     return code.encode("utf8")
@@ -172,7 +174,46 @@ def additions(files):
          and b"GBWSections10: ready" in module, "扩展分组的双版本回归未通过")
     need(sha(module) == files[COMPANION], "菜单兼容组件非原版本")
     verify_home(files)
-    return {PHONE: linked_source(), GUARD: menu_guard()}
+    need(files[GUARD] == sha(menu_guard()), "已绑定的菜单修复组件变化")
+    need(files[LOCALE] == sha(locale_plugin(files)), "原生语言组件变化")
+    return {PAGES: native_pages(files), PHONE: linked_source()}
+
+
+def native_pages(files):
+    work = LAB / "v20/menu"
+    proof = json.loads((work / "tested.json").read_bytes())
+    inputs = proof["sources"]
+    need({"KingfisherMenu20.cpp", "build_menu20.py", "test_menu20.cpp", "MenuText20.h",
+          "GlyphCompat20.h", "MenuText18.h", "GBWLocale18.cpp", "Language18.h", "../runtime/StandardText.h"}
+         <= inputs.keys(), "分组或字形测试来源缺失")
+    for name, pin in inputs.items():
+        path = (ROOT / "kingfisher/phone" / name).resolve()
+        need(path.is_relative_to(ROOT / "kingfisher") and sha(path.read_bytes()) == pin, "菜单需重测 " + name)
+    for path in (ASI, MENU, SECTIONS, COMPANION, GUARD, LOCALE):
+        need(proof["peers"][Path(path).stem+".dll"] == files[path], "当前菜单依赖变化 " + path)
+    data = (work / "KingfisherMenu20.asi").read_bytes()
+    need(sha(data) == proof["binary"] and data == (work/"KingfisherMenu20.dll").read_bytes()
+         and b"gbw:menu_pages_20" in data and b"KingfisherMenu20: ready" in data
+         and proof["result"].count("0/800 leaked frames")==2
+         and all(f"PASS Menu20 layout {n}, 13 languages, 4 roots" in proof["result"] for n in (9, 10)),
+         "当前菜单成品未通过两套宿主的兼容性验证")
+    return data
+
+
+def locale_plugin(files):
+    work = LAB / "v18/menu"
+    proof = json.loads((work / "tested.json").read_bytes())
+    for name in ("GBWLocale18.cpp", "test_locale18.cpp", "build_locale18.py", "Language18.h", "MenuText18.h",
+                 "../runtime/StandardText.h"):
+        need(sha((ROOT / "kingfisher/phone" / name).read_bytes()) == proof[name], "语言组件需重新测试 " + name)
+    for path in (ASI, MENU, SECTIONS, COMPANION, GUARD):
+        need(proof[Path(path).stem+".dll"] == files[path], "菜单语言测试宿主变化 " + path)
+    binary = (work / "GBWLocale18.asi").read_bytes()
+    need(sha(binary) == proof["binary"] and binary == (work / "GBWLocale18.dll").read_bytes()
+         and b"GBWLocale18: ready" in binary and b"gbw:menu_locale_18" in binary
+         and all(f"PASS GBWLocale18 layout {layout}, 13 languages" in proof["result"] for layout in (9, 10)),
+         "未通过两套菜单的语言校验")
+    return binary
 
 
 def menu_guard():
@@ -189,6 +230,11 @@ def menu_guard():
 
 def linked_source():
     source = (ROOT / "kingfisher/KingfisherBirdID.luau").read_bytes()
+    # The Tequila host supplies its own Unicode service. Omit the 0.9.5-only asset path.
+    left, start, rest = source.partition(b"-- Standard VISE 0.9.5 has no supplemental glyph service.")
+    _, end, right = rest.partition(b"-- End standard glyph support.")
+    need(start and end, "标准版与新版字体接口边界不符")
+    source = left + right.lstrip(b"\r\n")
     for key, value in ((b"local kingfisherUV = nil", b"local kingfisherUV = {0.166875, 0, 0.833125, 1}"),
                        (b"local gridOwnsPictures = false", b"local gridOwnsPictures = true")):
         need(source.count(key) == 1, "检查原生版构建参数")
@@ -201,7 +247,8 @@ def prepare(old, folder):
     safe = old["safe"]
     info, _ = old["package"](False)
     need(old["PIN"] == OLD_ZIP and info["version"] == "0.8.0-alpha.10+tequila.5", "基线不符")
-    need(info.get("home") == 15 and info["phone"] == 14 and info["gridObserver"] == 10 and info["files"][ASI] == CONTROLLER
+    need(info.get("home") == 15 and info["phone"] == 19 and info.get("locale") == 18
+         and info["menuGuard"] == 17 and info["gridObserver"] == 10 and info["files"][ASI] == CONTROLLER
          and all(info["files"].get(name) == digest for name, digest in RESIDENTS.items()), "手机基线不符")
     safe(folder).mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(BASE / ARCHIVE) as z:
@@ -223,13 +270,12 @@ def prepare(old, folder):
     for code, key in keys:
         need(b'"' + code + b'", "' + key + b'"' in script, "应用与图鉴图片不匹配")
     info["phone"] = PHONE_VERSION
-    info["menuGuard"] = 17
+    info["pages"] = 20
     files["GBW.json"] = json.dumps(info, sort_keys=True, indent=2).encode()
-    files["THIRD_PARTY/GBW-THIRD_PARTY.md"] = (ROOT / "THIRD_PARTY.md").read_bytes()
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w") as z:
         for name, data in sorted(files.items()):
-            z.writestr(zipfile.ZipInfo(name, (2026, 12, 29, 0, 0, 0)), data, zipfile.ZIP_DEFLATED)
+            z.writestr(zipfile.ZipInfo(name, (2026, 12, 30, 0, 0, 0)), data, zipfile.ZIP_DEFLATED)
     data = output.getvalue()
     code = manager_code(sha(data), len(info["files"]))
     safe(folder / ARCHIVE).write_bytes(data)
@@ -242,7 +288,7 @@ def read_candidate(folder=OUT):
     safe = original()["safe"]
     hashes = json.loads(safe(folder / "release.json").read_bytes())
     code = safe(folder / "manage.py").read_bytes()
-    count = 104 if folder == OUT else 105
+    count = 106 if folder == OUT else 107
     need(sha(safe(folder / ARCHIVE).read_bytes()) == hashes["package"]
          and code == manager_code(hashes["package"], count), "候选包与工具不符")
     fresh = manager(folder, hashes["manager"])
@@ -254,14 +300,24 @@ def read_candidate(folder=OUT):
         for name in RESIDENTS:
             del expected[name]
     need(meta["version"] == VERSION and meta["phone"] == PHONE_VERSION and meta["gridObserver"] == 10 and len(meta["files"]) == count
-         and meta.get("home") == 15 and meta.get("menuGuard") == 17
+         and meta.get("home") == 15 and meta.get("menuGuard") == 17 and meta.get("locale") == 18 and meta.get("pages") == 20
          and meta["files"] == expected and meta["delta"] == old["delta"] and meta["keys"] == old["keys"],
-         "清单变化超出观鸟手机和菜单范围")
+         "清单变化超出观鸟手机及调试菜单范围")
     need(data[EVENTS] == calls_provider() and data[MENU] == menu_provider() and data[PHONE] == linked_source()
+         and b"0x397CA033246E825A" in data[PHONE] and b"L.guide(L.lang, changed)" in data[PHONE]
          and b"history.billTick" in data[PHONE] and b"Track.rows()" in data[PHONE]
-         and b"scanner=16" in data[PHONE] and b"Track.toggle" in data[PHONE] and b"gbw_calls_v1" in data[PHONE]
+         and b"scanner=20" in data[PHONE] and b"Track.toggle" in data[PHONE] and b"gbw_calls_v1" in data[PHONE]
          and f"limit={CAPACITY},".encode() in data[PHONE] and b'edge("alt")' in data[PHONE]
-         and b"history.erase()" in data[PHONE] and b"cleared bird locations scanner=16" in data[PHONE]
+         and b'local action="extra"' in data[PHONE] and b'extra=action' in data[PHONE]
+         and b'if detail then "accept" else "extra"' not in data[PHONE]
+         and b'if detail then "list" else "details"' in data[PHONE]
+         and b'T.hoverPaused=true' in data[PHONE] and b'choice and not Track.hoverPaused' in data[PHONE]
+         and b'gbw_bird_last_call_20"' in data[PHONE] and b'gbw_bird_contact_20"' in data[PHONE]
+         and b"L.trackingPrompts" in data[PHONE] and b'fixedRange(T.target)' in data[PHONE]
+         and b'Track.live or Track.target or guiding' in data[PHONE]
+         and b'not opened or returning or candidates' in data[PHONE]
+         and b'KingfisherMenu20: ready' in data[PAGES]
+         and b"history.erase()" in data[PHONE] and b"cleared bird locations scanner=20" in data[PHONE]
          and b'PROMPT.attribute,"i32,i32,b->",id,61,true' in data[PHONE]
          and b'PROMPT.priority,"i32,i32->",id,4' in data[PHONE]
          and b'g.phone.select_watch,0xE15DE0A1' in data[PHONE] and b'g.phone.select_poll' not in data[PHONE]
@@ -315,7 +371,7 @@ def journal_snapshot(owner, root, script):
 
 
 def journal_seed(data, rows):
-    """Keep the V14 ordering and repeated locations. Leave its file untouched."""
+    """Keep the V19 ordering and repeated locations. Leave its file untouched."""
     if len(rows) <= CAPACITY:
         return data
     blocks = []
@@ -335,12 +391,12 @@ def check_journal(owner, root, log=None):
     expected = previous[:CAPACITY]
     need(len(current) <= CAPACITY, "新版位置记录超出上限")
     if log is not None:
-        recent = log.rsplit("reloaded plugin 'vise-luau.asi'", 1)[-1].rsplit("KingfisherBirdID: unloaded scanner=16", 1)[-1]
+        recent = log.rsplit("reloaded plugin 'vise-luau.asi'", 1)[-1].rsplit("KingfisherBirdID: unloaded scanner=20", 1)[-1]
         if expected:
-            events = list(re.finditer(r"KingfisherBirdID: restored bird locations=(\d+) scanner=16\b", recent))
+            events = list(re.finditer(r"KingfisherBirdID: restored bird locations=(\d+) scanner=20\b", recent))
             need(events and int(events[-1][1]) == len(expected), "没有确认新版手机完整读回前 30 条以内的旧记录")
             recent = recent[events[-1].end():]
-        cleared = "KingfisherBirdID: cleared bird locations scanner=16"
+        cleared = "KingfisherBirdID: cleared bird locations scanner=20"
         if cleared in recent:
             need(data is not None, "未确认新版清空后的存储")
             expected = []
@@ -348,7 +404,7 @@ def check_journal(owner, root, log=None):
             print("已确认玩家清空新版列表，旧存储保留")
         # A user can open the new tile before the previous VM is retired.
         # Fresh calls precede the old prefix. Restored entries have no live handles.
-        saves = re.findall(r"KingfisherBirdID: saved bird locations=(\d+) archived=(\d+) scanner=16\b", recent)
+        saves = re.findall(r"KingfisherBirdID: saved bird locations=(\d+) archived=(\d+) scanner=20\b", recent)
         if saves:
             total, archived = map(int, saves[-1])
             added = total-archived
@@ -523,7 +579,7 @@ def rehearsal():
         else:
             raise RuntimeError("未覆盖手机新增中断")
         publish(*args, Path(tmp) / "success")
-        check_journal(middle, root, "KingfisherBirdID: restored bird locations=3 scanner=16")
+        check_journal(middle, root, "KingfisherBirdID: restored bird locations=3 scanner=20")
         need((root / journal_path(PHONE)).read_bytes() == seed, "离线记录不一致")
         args = (middle, fresh, manual, root, stage, final)
         try:
@@ -536,7 +592,7 @@ def rehearsal():
         need(manager(manual, old["digest"](OUT / "manage.py"))["package"]()[0] == final, "用户包读取失败")
         check_journal(fresh, root)
         verify_journal_cases(fresh, root)
-        print("PASS 103 -> 105 -> 104，新增与退役中断回退、原始文件标识、增量包及最终收据")
+        print("PASS 105 -> 107 -> 106，新增与退役中断回退、原始文件标识、增量包及最终收据")
     verify_log_cases()
     verify_home_cases()
 
@@ -565,13 +621,13 @@ def verify_journal_cases(owner, root):
         seed = journal_seed(*journal_snapshot(owner, root, RESIDENT))
         new.write_bytes(seed)
         size = min(count, CAPACITY)
-        proof = f"KingfisherBirdID: restored bird locations={size} scanner=16\n"
+        proof = f"KingfisherBirdID: restored bird locations={size} scanner=20\n"
         check_journal(owner, root, proof)
         need(old.read_bytes() == raw and (size < count or seed == raw), "旧档或未满档发生改写")
     reject(check_journal, owner, root, proof.replace("=30", "=31"))
-    reject(check_journal, owner, root, proof + "KingfisherBirdID: unloaded scanner=16")
-    used = (proof + "KingfisherBirdID: launch scanner=16 claim=true\nKingfisherBirdID: scanner=16 cue=voice\n"
-            "KingfisherBirdID: saved bird locations=30 archived=29 scanner=16\n")
+    reject(check_journal, owner, root, proof + "KingfisherBirdID: unloaded scanner=20")
+    used = (proof + "KingfisherBirdID: launch scanner=20 claim=true\nKingfisherBirdID: scanner=20 cue=voice\n"
+            "KingfisherBirdID: saved bird locations=30 archived=29 scanner=20\n")
     for invalid in (rows[:31], rows[1:30], rows[1:31], list(reversed(rows[:30]))):
         new.write_bytes(pack(invalid))
         reject(check_journal, owner, root, proof)
@@ -580,13 +636,13 @@ def verify_journal_cases(owner, root):
     reject(check_journal, owner, root, proof)
     check_journal(owner, root, used)
     new.write_bytes(b"{}")
-    clear = "KingfisherBirdID: cleared bird locations scanner=16\n"
+    clear = "KingfisherBirdID: cleared bird locations scanner=20\n"
     reject(check_journal, owner, root, clear + proof)
-    reject(check_journal, owner, root, proof + clear.replace("=16", "=14"))
+    reject(check_journal, owner, root, proof + clear.replace("=20", "=19"))
     check_journal(owner, root, used + clear)
     new.write_bytes(pack(rows[:2]))
     reject(check_journal, owner, root, used + clear)
-    check_journal(owner, root, used + clear + "KingfisherBirdID: saved bird locations=2 archived=0 scanner=16")
+    check_journal(owner, root, used + clear + "KingfisherBirdID: saved bird locations=2 archived=0 scanner=20")
     for bad in ("1_2", "nan", "32768", "1,2", ""):
         old.write_bytes(pack(rows + [f"28,{bad},1,2\n"]))
         reject(journal_snapshot, owner, root, RESIDENT)
@@ -621,19 +677,43 @@ def verify_log_cases():
                       record.replace("page=20", "page=28"), record.replace("bird=9", "bird=1"),
                       record.replace(f"owner={generation}", "owner=1"), record.replace("phone=5", "phone=8")):
             reject(guard_state, stale, mods, layout)
+        add = "loaded plugin 'GBWLocale18.asi'\n"
+        notice = ("KingfisherBirdID: scanner=20 language=zh-CN native=true hash=327133100\n"
+                  "KingfisherBirdID: scanner=20 guide language=12 accepted=8/8\n")
+        check = ready.replace("KingfisherMenu17", "GBWLocale18").replace("phase=after-fibers","lang=12")
+        valid = add + check + "\n" + notice
+        need(locale_state(valid, mods, layout).startswith(check), "语言回执解析失败")
+        resident = valid.replace("scanner=20", "scanner=19")
+        need(locale_state(resident, mods, layout, 19).startswith(check), "旧版语言回执解析失败")
+        reject(locale_state, resident, mods, layout)
+        language = locale_state(valid, mods, layout)
+        started = "loaded plugin 'KingfisherMenu20.asi'\n"
+        shown = started + check.replace("GBWLocale18:", "KingfisherMenu20:") + " text=12 roots=4 rows=60\n"
+        need(pages_state(shown, language).endswith("roots=4 rows=60"), "菜单归属回执不匹配")
+        for bad in (shown+started, shown + "KingfisherMenu20: released", shown.replace("text=12", "text=10"),
+                    shown.replace("roots=4","roots=2"), shown.replace("bird=9","bird=1"), shown.replace("phone=5","phone=2")):
+            reject(pages_state, bad, language)
+        for bad in (valid + add, valid.replace("scanner=20 guide", "guide"), valid + "GBWLocale18: released", valid.replace("8/8", "7/8"),
+                    valid.replace("327133100", "140877528"), valid + notice.splitlines()[0],
+                    valid.replace("native=true", "native=false"), valid.replace("lang=12", "lang=10"),
+                    valid.replace("page=20", "page=93"), valid.replace("phone=5", "phone=3")):
+            reject(locale_state, bad, mods, layout)
     log = "\n".join("KingfisherBirdID: " + x for x in (
-        "menu linked kingfisher_debug scanner=16", "scanner=16 GBW voice source=true",
-        "tile registered id=52 scanner=16 tracking_map=true", "scanner=16 idle",
-        "scanner=16 map avatar ready style=123 preview=124"))
-    need(phone_log(log, 16, True) == 52, "已注册手机被误拒绝")
-    reject(phone_log, log.replace("tracking_map=true", "tracking_map=false"), 16, True)
-    reject(phone_log, log.replace("map avatar ready", "map avatar pending"), 16, True)
-    reject(phone_log, log.replace(" preview=124", ""), 16, True)
-    reject(phone_log, log.replace("preview=124", "preview=123"), 16, True)
-    for invalid in ("unloaded scanner=16", "launch scanner=16", "tile lost",
-                    "scanner=16 GBW voice source=false", "launch scanner=14"):
-        reject(phone_log, log + "\nKingfisherBirdID: " + invalid, 16, True)
-    reject(phone_log, log + "\nreloaded plugin 'vise-luau.asi'", 16)
+        "menu linked kingfisher_debug scanner=20", "scanner=20 GBW voice source=true",
+        "tile registered id=52 scanner=20 tracking_map=true", "scanner=20 idle",
+        "scanner=20 map avatar ready style=123 preview=124"))
+    need(phone_log(log, 20, True) == 52, "已注册手机被误拒绝")
+    reject(phone_log, log.replace("tracking_map=true", "tracking_map=false"), 20, True)
+    reject(phone_log, log.replace("map avatar ready", "map avatar pending"), 20, True)
+    reject(phone_log, log.replace(" preview=124", ""), 20, True)
+    reject(phone_log, log.replace("preview=124", "preview=123"), 20, True)
+    for invalid in ("unloaded scanner=20", "launch scanner=20", "tile lost",
+                    "scanner=20 GBW voice source=false", "launch scanner=19"):
+        reject(phone_log, log + "\nKingfisherBirdID: " + invalid, 20, True)
+    reject(phone_log, log + "\nreloaded plugin 'vise-luau.asi'", 20)
+    started = log + "\nKingfisherBirdID: tracking started bird=38 scanner=20 range=300 seconds=180\n"
+    reject(no_lock, started + "KingfisherBirdID: scanner=20 idle")
+    no_lock(started + "KingfisherBirdID: tracking stopped bird=38 reason=time")
     print("PASS 旧代际、错误句柄、服务断开和正在使用的手机不得用于交接")
 
 
@@ -653,7 +733,7 @@ def verify_home(files):
 
 def verify_home_cases():
     ready = "loaded plugin 'GBWHome15.asi'\nGBWHome15: ready phone_screen_state+grid UiHomeScreenApp\n"
-    launch = "KingfisherBirdID: launch scanner=16 claim=true\n"
+    launch = "KingfisherBirdID: launch scanner=20 claim=true\n"
     hidden = "GBWHome15: hidden tile=42 fill=17 inputs=0 watch=1\n"
     released = "GBWHome15: released tile=42 fill=17 inputs=1 watch=0\n"
     sample = ready + launch + hidden + released
@@ -695,7 +775,8 @@ def files_installed(active):
     active["verify_receipt"](root, before["files"])
     active["conflicts"](root, tools, before["files"])
     for folder, pattern in (("scripts", "KingfisherBirdID*.luau"), ("plugins", "GBWSections*.asi"),
-                            ("plugins", "GBWHome*.asi"), ("plugins", "KingfisherMenu*.asi")):
+                            ("plugins", "GBWHome*.asi"), ("plugins", "KingfisherMenu*.asi"),
+                            ("plugins", "GBWLocale*.asi")):
         real = {active["safe"](p).relative_to(root).as_posix() for p in (root / folder).glob(pattern)}
         listed = {p for p in before["files"] if Path(p).match(pattern)}
         need(real == listed, "发现不在当前观鸟清单的同名文件 " + pattern)
@@ -726,10 +807,11 @@ def phone_log(log, v, idle=False):
     if idle:
         need(f"scanner={v} idle" in last.rsplit("KingfisherBirdID: launch scanner=", 1)[-1],
              "上次操作后还没有空闲回执，保留当前版本")
-    if v == PHONE_VERSION:
+    if v in (19, PHONE_VERSION):
         need("tracking_map=true" in last.splitlines()[0], "未确认新版手机的地图组件就绪")
         styles = re.search(rf"KingfisherBirdID: scanner={v} map avatar ready style=([1-9]\d*) preview=([1-9]\d*)\b", last)
         need(styles and styles[1] != styles[2], "尚未确认追踪与鸣叫点两种地图头像样式")
+    if v == PHONE_VERSION:
         sys.path.insert(0, str(ROOT / "kingfisher"))
         import manage
         manage.live_phone(recent.lower().splitlines())
@@ -769,6 +851,49 @@ def guard_state(log, mods, layout):
     return ready + " 本代打开后回读 " + str(opened)
 
 
+def locale_state(log, mods, layout, v=PHONE_VERSION):
+    # Bind the script and the companion to the same language and menu generation.
+    recent = log.rsplit("reloaded plugin 'vise-luau.asi'", 1)[-1].rsplit(f"KingfisherBirdID: unloaded scanner={v}", 1)[-1]
+    mapping = runpy.run_path(str(ROOT / "kingfisher/phone/locale_hashes.py"))["mappings"]
+    last = recent.rpartition(f"KingfisherBirdID: scanner={v} language=")[2]
+    language = re.match(r"([\w-]+) native=true hash=(\d+)\b", last)
+    need(language, "游戏的原生语言尚未就绪")
+    tag, code = language.groups()
+    index = next((i for i, name, ids in mapping() if name == tag and int(code) in ids), None)
+    need(index is not None, "游戏语言与原生哈希不匹配")
+    guide = re.findall(rf"KingfisherBirdID: scanner={v} guide language=(\d+) accepted=(\d+)/8", last)
+    need(guide and guide[-1] == (str(index), "8"), "等待同一语种的图鉴名称和说明")
+    parsed = re.match(r"GBWSections(9|10): ready page=(\d+) bird=(\d+) phone=(\d+) ", layout)
+    need(parsed, "菜单布局缺失")
+    owner, page, bird, phone = parsed.groups()
+    group = mods["GBWSections" + owner][0]
+    _, loaded, events = log.rpartition("loaded plugin 'GBWLocale18.asi'")
+    ready = (f"GBWLocale18: ready page={page} bird={bird} phone={phone} "
+             f"layout={owner} owner={group} lang={index}")
+    signals = re.findall(r"GBWLocale18: (?:ready |released)[^\r\n]*", events)
+    need(loaded and signals and signals[-1] == ready, "等待语言组件与当前菜单、手机语言一致")
+    return f"{ready} 游戏语言 {tag} 图鉴文字 8/8"
+
+
+def pages_state(log, locale):
+    ready = locale.split(" 游戏语言", 1)[0].replace("GBWLocale18:", "KingfisherMenu20:")
+    _, loaded, events = log.rpartition("loaded plugin 'KingfisherMenu20.asi'")
+    signals = re.findall(r"KingfisherMenu20: (?:ready |released)[^\r\n]*", events)
+    match = signals and re.fullmatch(re.escape(ready) + r" text=(\d+) roots=4 rows=60", signals[-1])
+    need(loaded and match, "等待四个原生分组与当前观鸟菜单、控制器和语言绑定")
+    language = int(ready.rsplit("lang=", 1)[1])
+    actual = int(match[1])
+    need(language == actual or (language in (8, 9, 10, 12) and actual == 0)
+         or (language == 9 and actual == 12), "菜单显示语种与可用字体不符")
+    return signals[-1]
+
+
+def no_lock(log):
+    # Tracking continues after Back. An idle desktop alone is insufficient.
+    states = re.findall(r"KingfisherBirdID: tracking (started|stopped) bird=", log)
+    need(not states or states[-1] == "stopped", "当前有持续追踪，保持现有目标")
+
+
 def current_state(active, idle=False, stage=False):
     base, before = files_installed(active)
     if stage:
@@ -780,7 +905,7 @@ def current_state(active, idle=False, stage=False):
     for key, name in (("LUAU", "vise-luau"), ("MENU", "vise-menu")):
         need(base["provider"](name, base[key], mods, log), "服务版本不符 " + name)
     starting = active["PIN"] == OLD_ZIP
-    needed = (ASI, EVENTS, MENU, SECTIONS, COMPANION, HOME) + ((GUARD,) if GUARD in before["files"] else ())
+    needed = (ASI, EVENTS, MENU, SECTIONS, COMPANION, HOME, GUARD, LOCALE) + (() if starting else (PAGES,))
     for name in needed:
         need(base["mapped"](name, before["files"][name], mods, log), "实载副本不匹配 " + name)
         generation, image = mods[Path(name).stem]
@@ -800,19 +925,25 @@ def current_state(active, idle=False, stage=False):
          "GBWPhone8: phone status received" in log, "已有手机菜单尚未就绪")
     v = before["phone"]
     tile = phone_log(log, v, idle)
+    if idle:
+        no_lock(log)
     print("本轮原生会话", run[0], "听声图标", tile, "scanner", v, "主菜单及鸣声事件已接通")
     layout = section_state(log, mods)
     print(layout)
     if GUARD in before["files"]:
         print(guard_state(log, mods, layout))
+    language = locale_state(log, mods, layout, v)
+    print(language)
+    if not starting:
+        print(pages_state(log, language))
     if HOME in before["files"]:
         hidden, restored = home_status(log, tile, v)
         print("桌面组件", mods["GBWHome15"][1].name, "就绪", "本次输入关闭回读", hidden, "同桌面恢复回读", restored)
     if not starting and RESIDENT in before["files"]:
         check_journal(active, active["ROOT"], log)
         if idle:
-            last = log.rsplit("KingfisherBirdID: launch scanner=14", 1)[-1]
-            need("KingfisherBirdID: scanner=14 idle" in last, "第 14 版尚未空闲")
+            last = log.rsplit("KingfisherBirdID: launch scanner=19", 1)[-1]
+            need("KingfisherBirdID: scanner=19 idle" in last, "第 19 版尚未空闲")
     menu = Path(os.environ["LOCALAPPDATA"]) / "VISE/custom_menu.json"
     if menu.exists():
         need(b"gbw_phone_debug" not in active["safe"](menu).read_bytes(), "独立菜单还未撤回")
@@ -851,15 +982,15 @@ def main():
         _, live, latest, current = current_state(active, update, args.stage)
         need(live == run and current == before and all(latest.get(n) == mods.get(n)
              for n in ("Kingfisher", "GBWPhone8", "GBWCalls7", "GBWSections9", "GBWSections10", "GBWHome15",
-                       "KingfisherMenu17", "vise-luau", "vise-menu"))
+                       "KingfisherMenu17", "GBWLocale18", "KingfisherMenu20", "vise-luau", "vise-menu"))
              and read_candidate(TRANSITION)[1:] == (stage, data) and read_candidate()[1] == final,
              "本轮观鸟映射或候选包已变化")
-        backup = Path(tempfile.mkdtemp(dir=LAB, prefix="rollback-phone16-"))
+        backup = Path(tempfile.mkdtemp(dir=LAB, prefix="rollback-phone20-"))
         print("备份目录", backup)
         if args.add or args.stage:
             need(active["PIN"] == OLD_ZIP, "保留已发布的版本")
             publish(active, middle, MANUAL, root, before, stage, data, backup)
-            print("新增手机脚本与菜单组件并接续存储，保留原代际，尚待核对注册")
+            print("新增手机脚本与菜单并接续存储，保留原代际，尚待核对注册")
         else:
             need(active["PIN"] == middle["PIN"], "过渡版本不符")
             retire(active, fresh, MANUAL, root, before, final, backup)

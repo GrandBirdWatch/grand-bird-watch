@@ -6,7 +6,7 @@
 #undef VISE_PLUGIN_SHUTDOWN
 #define VISE_PLUGIN_ENTRY static vise_status_t VISE_CALL initControls
 #define VISE_PLUGIN_SHUTDOWN static void VISE_CALL shutdownControls
-#include "GBWPhone8.cpp"
+#include "GBWPhoneStandardRows.h"
 #undef VISE_PLUGIN_ENTRY
 #undef VISE_PLUGIN_SHUTDOWN
 

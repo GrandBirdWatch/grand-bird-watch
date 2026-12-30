@@ -26,6 +26,10 @@
 #include "menu_abi.inc"
 #endif
 
+#include "StandardText.h"
+#include "../phone/MenuText20.h"
+#include "../phone/GlyphCompat20.h"
+
 namespace kf {
 #ifndef KF_TEST
 // Resolve the relocated Vodka TLS slot only for the validated game image.
@@ -239,8 +243,7 @@ static void motionStatus(const char* text,U kind,Motion m) {
 // existing entries. Never replace an entire language archive for this name.
 struct DiscoveryName {
     U index{};
-    static constexpr U sparrow=0x8B81E831u;
-    static constexpr uint64_t readLabel=0x5649534554584C47ull; // VISE::_GET_TEXT_LABEL
+    U language=13;
     vise_gameui_api_v1 ui{};
     U last{};
     unsigned attempts{};
@@ -254,22 +257,22 @@ struct DiscoveryName {
             ui.size>=offsetof(vise_gameui_api_v1,text_clear)+sizeof(ui.text_clear) &&
             ui.ctx && ui.text_set && ui.text_clear;
     }
-    void tick(U now) {
+    void tick(U now,U locale) {
+        if(locale>=13 || !ui.ctx || !ui.text_set) return;
+        if(language!=locale) {
+            language=locale;
+            attempts=0;
+            stopped=false;
+        }
         if(stopped || (attempts && now-last<1000)) return;
         last=now;
         ++attempts;
-        // Read the stock game's own translated bird name, independent of
-        // Windows and the language selected in the VISE overlay.
-        char stock[256]{};
-        int n=invoke<int>(readLabel,sparrow,stock,int(sizeof stock));
-        if(n<=0 && attempts<6) return;
-        const bool chinese=n>0 && std::strcmp(stock,"麻雀")==0;
-        const char* name=chinese?species[index].zh:species[index].name;
+        const char* name=gbwmenu::species[index][language];
         auto result=ui.text_set(ui.ctx,species[index].label,name);
-        if(result==VISE_ERR_UNAVAILABLE && attempts<15) return;
-        registered=result==VISE_OK;
+        if(result==VISE_ERR_UNAVAILABLE) return;
         stopped=true;
-        if(registered) {char text[96];std::snprintf(text,sizeof text,"discovery name: %s",name);status(text);}
+        if(result==VISE_OK) registered=true;
+        if(result==VISE_OK) {char text[96];std::snprintf(text,sizeof text,"discovery name: %s",name);status(text);}
         else status("discovery name unavailable; leaving existing labels intact");
     }
     void clear() {
@@ -278,6 +281,20 @@ struct DiscoveryName {
     }
 };
 static DiscoveryName discovery,additionalNames[speciesCount-1];
+static U refreshLanguage(U now) {
+    static U last{}, language=13;
+    static bool checked{};
+    if(!checked || now-last>=500) {
+        checked=true;
+        last=now;
+        const U next=gbwlang::index(invoke<U>(N::LOCALIZATION::GET_CURRENT_LANGUAGE));
+        if(next<13) {
+            language=next;
+            gbwstd::current.store(next);
+        }
+    }
+    return language;
+}
 
 #ifndef KF_TEST
 static CallPlayer audio,nightAudio,blackbirdAudio;
@@ -1778,8 +1795,9 @@ static void run() {
     status("native perch spawn ready: 7946 shoreline / 2698 elevated / default 3x");
     for(;;) {
         const U now=invoke<U>(N::MISC::GET_GAME_TIMER);
-        discovery.tick(now);
-        for(auto& d:additionalNames) d.tick(now);
+        const U language=refreshLanguage(now);
+        discovery.tick(now,language);
+        for(auto& d:additionalNames) d.tick(now,language);
         Entity player=PLAYER::PLAYER_PED_ID();
         bool ready=invoke<bool>(N::CAMERA::IS_SCREEN_FADED_IN) && exists(player)
                 && !invoke<bool>(N::ANIMSCENE::_IS_CUTSCENE_PLAYING);

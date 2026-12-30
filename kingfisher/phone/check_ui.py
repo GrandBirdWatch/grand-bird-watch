@@ -99,7 +99,11 @@ def check(luau, lib, script, mods, peer=None, voice_event=None):
     if peer:
         for i, resident in enumerate(sorted(peer, key=lambda p: p.name.lower())):
             previous = resident.read_text("utf8")
-            assert i < 6 and ("scanner=14" in previous if len(peer)==1 else f"scanner={len(peer)+2-i}" in previous)
+            assert i < 6 and ("scanner=19" in previous if len(peer)==1 else f"scanner={len(peer)+2-i}" in previous)
+            if len(peer) == 1:
+                versions = set(re.findall(r"scanner=(\d+)\b", previous))
+                assert len(versions) == 1, versions
+                parts.append("local singlePeerVersion = " + json.dumps("v" + versions.pop()))
             old_base = re.search(r'local gbwBase = (\d+)', previous)
             if old_base:
                 resident_bases.add("[" + old_base[1] + "]=true")
@@ -111,6 +115,7 @@ def check(luau, lib, script, mods, peer=None, voice_event=None):
         if name == "app":
             # Fixture accessors live inside the test wrapper, never in a published script.
             data += """
+function vise.observedLocale() return L, name, text end
 function vise.observedLock() return Track.target,Track.live end
 function vise.observedHistory() return heard, rows[selected()], time, pulses, history.kinds end
 function vise.resetHistoryFixture()

@@ -202,8 +202,9 @@ static void drawSpawnMap(const vise_draw_api_v1* d) {
     auto label=[&](float u,float v,const char* text,float r,float g,float b) {
         d->draw_text(ctx,u,v,game::view(text),scale,r,g,b,1,VISE_TEXT_ALIGN_LEFT);
     };
+    const U l=gbwstd::current.load();
     char title[96];
-    std::snprintf(title,sizeof title,"%s    %u / %u",species[f.kind].name,f.shown,f.total);
+    std::snprintf(title,sizeof title,"%s    %u / %u",gbwmenu::species[f.kind][l],f.shown,f.total);
     label(x,y-29*scale,title,1,1,1);
     label(x+w*s-21*scale,y+6*scale,"N",1,1,1);
     auto cross=[&](V p,float r,float g,float b) {
@@ -219,10 +220,14 @@ static void drawSpawnMap(const vise_draw_api_v1* d) {
     cross(f.player,1,1,1);
     if(f.waypoint) cross(f.focus,1,.34f,.67f);
     const float bottom=y+h*s;
-    const char* active[]={"Shore","Shallows","Ground","Hunting edge"};
+    const char* active[]={gbwstd::shore[l],gbwstd::shallows[l],gbwstd::ground[l],gbwstd::edge[l]};
     label(x,bottom+7*scale,active[f.kind],1,.78f,.28f);
-    label(x+w*s*.52f,bottom+7*scale,f.kind?"Roost":"Elevated",.4f,.95f,.62f);
+    label(x+w*s*.52f,bottom+7*scale,f.kind?gbwstd::roost[l]:gbwstd::elevated[l],.4f,.95f,.62f);
     label(x,bottom+32*scale,f.zoom==0?"13.32 km":f.zoom==1?"2 km":"500 m",.79f,.85f,.89f);
-    label(x+w*s*.28f,bottom+32*scale,"+ Player",1,1,1);
-    if(f.waypoint) label(x+w*s*.60f,bottom+32*scale,"+ Waypoint",1,.4f,.69f);
+    std::snprintf(title,sizeof title,"+ %s",gbwmenu::player[l]);
+    label(x+w*s*.28f,bottom+32*scale,title,1,1,1);
+    if(f.waypoint) {
+        std::snprintf(title,sizeof title,"+ %s",gbwmenu::waypoint[l]);
+        label(x+w*s*.60f,bottom+32*scale,title,1,.4f,.69f);
+    }
 }

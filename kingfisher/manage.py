@@ -24,6 +24,7 @@ PLUGIN = "plugins/Kingfisher.asi"
 PERCH = "scripts/KingfisherPerches.luau"
 PLUMAGE = "scripts/KingfisherPlumage.luau"
 PHONE = "scripts/KingfisherBirdID.luau"
+GLYPHS = "scripts/KingfisherGrid/gbw_glyphs_18_f7539447.png"
 PHONE_MENU = "plugins/GBWPhone8.asi"
 PHONE_HOME = "plugins/GBWHome15.asi"
 PHOTO = "scripts/KingfisherGrid/kingfisher.jpg"
@@ -35,7 +36,7 @@ PRIOR_MOTIONS = tuple(frozenset("mods/stream/Kingfisher/" + n for n in motion_fi
                       for rev in PREVIOUS_MOTION_REVISIONS)
 RETAINED = frozenset().union(*PRIOR_MOTIONS)
 BASE = tuple("mods/" + name for name in FILES) + tuple("mods/stream/Kingfisher/" + name for name in STREAM)
-CORE = BASE + (PHOTO, PLUGIN, PERCH, PLUMAGE, PHONE_MENU, PHONE_HOME, PHONE) + tuple(f"scripts/KingfisherGrid/{b.code}.jpg" for b in EXTRA)
+CORE = BASE + (PHOTO, PLUGIN, PERCH, PLUMAGE, PHONE_MENU, PHONE_HOME, GLYPHS, PHONE) + tuple(f"scripts/KingfisherGrid/{b.code}.jpg" for b in EXTRA)
 ALL = CORE + GRID
 HOT = (PLUGIN, PERCH, PLUMAGE, PHONE_MENU, PHONE_HOME, PHONE, GRID[-1])
 # The kit refers to the drawable stem, so keep the same stem in a separate
@@ -78,7 +79,7 @@ BIRD_TEXTURES = {name for name in BIRD_ASSETS if name.endswith(".dgtex")}
 PREY = {name for name in BASE if "/gbw_kingfisher_prey." in name}
 RETIRED = {"mods/" + POOL, "mods/stream/Kingfisher/ec_sea_monster_rc_blockout.zdr"}
 # The previous 0.7 package had the same shared paths, with one species.
-SINGLE = [{name for name in paths if name not in (PLUMAGE, PHONE_MENU, PHONE_HOME, PHONE) and not any(b.code in name for b in EXTRA)} for paths in (CORE, ALL)]
+SINGLE = [{name for name in paths if name not in (PLUMAGE, PHONE_MENU, PHONE_HOME, GLYPHS, PHONE) and not any(b.code in name for b in EXTRA)} for paths in (CORE, ALL)]
 # Earlier installs used the original prey slot and population table. They
 # never shipped the new species, so derive their receipts from SINGLE.
 LEGACY = [(paths - PREY) | RETIRED for paths in SINGLE]
@@ -109,7 +110,7 @@ def bird_layout(names):
     if any(names & batch and not batch <= names for batch in (LOD_LAYER, FACE_LAYER)):
         return False
     # Older four-bird receipts predate plumage, Bird ID and its menu extension.
-    rest = (names - MOTIONS - RETAINED - MODEL_LAYERS) | {PLUMAGE, PHONE_MENU, PHONE_HOME, PHONE}
+    rest = (names - MOTIONS - RETAINED - MODEL_LAYERS) | {PLUMAGE, PHONE_MENU, PHONE_HOME, GLYPHS, PHONE}
     batches = [batch for batch in (MOTIONS, *PRIOR_MOTIONS) if names & batch]
     return bool(batches) and all(batch <= names for batch in batches) and (
         rest == set(CORE) - MOTIONS or rest == set(ALL) - MOTIONS)
@@ -142,7 +143,8 @@ def package(folder):
     hashes(folder, ALL)
     for name in ("LICENSE", "THIRD_PARTY.md", "VERSION", "README.md", "README.zh-CN.md"):
         shutil.copyfile(ROOT.parent / name, checked(folder, name))
-    docs = ("docs/art/grand-bird-watch-poster-v3.png", "docs/Gameplay.md", "docs/BirdID.zh-CN.md", "docs/FieldTest.zh-CN.md", "docs/MotionReferences.zh-CN.md", "docs/Development.md", "docs/Adding-a-bird.zh-CN.md",
+    docs = ("kingfisher/phone/GBW-Glyphs-OFL.txt", "kingfisher/phone/FontSources.md",
+            "docs/art/grand-bird-watch-poster-v3.png", "docs/Gameplay.md", "docs/BirdID.zh-CN.md", "docs/FieldTest.zh-CN.md", "docs/MotionReferences.zh-CN.md", "docs/Development.md", "docs/Adding-a-bird.zh-CN.md",
             "kingfisher/runtime/XC476785.md", "kingfisher/runtime/XC758306.md", "kingfisher/runtime/XC815589.md",
             "kingfisher/runtime/XC1180530.md", "kingfisher/runtime/XC1136970.md",
             "kingfisher/runtime/XC1172794.md", "kingfisher/runtime/XC1174967.md", "kingfisher/runtime/XC1104727.md")
@@ -340,7 +342,7 @@ def publish(root, package_dir, records, old=None, merged=None):
     # Stage complete files on the same volume. Watchers must never see a partial ASI.
     changed = [n for n in records if not old or old.get(n) != records[n]]
     # Stage assets before making code that requests them eligible for reload.
-    changed.sort(key=lambda name: name == PLUGIN)
+    changed.sort(key=lambda name: -1 if name == GLYPHS else int(name == PLUGIN))
     retired = set(old or ()) - records.keys()
     if old:
         if set(old) in SINGLE + LEGACY:
@@ -356,7 +358,7 @@ def publish(root, package_dir, records, old=None, merged=None):
             colors = ((old.get(COLOR_TABLE), records.get(COLOR_TABLE)) == COLOR_REVISION
                       and BIRD_TEXTURES.issubset(changed))
             additions = records.keys() - old.keys()
-            require(not retired and additions <= MOTIONS | MODEL_LAYERS | {PLUMAGE, PHONE_MENU, PHONE_HOME, PHONE} and
+            require(not retired and additions <= MOTIONS | MODEL_LAYERS | {PLUMAGE, PHONE_MENU, PHONE_HOME, GLYPHS, PHONE} and
                     all(not (additions & batch) or batch <= additions
                         for batch in (MOTIONS, LOD_LAYER, FACE_LAYER))
                     and all(n in HOT or n in BIRD_ASSETS or n in additions
@@ -557,19 +559,19 @@ def live_phone(lines):
     tile = None
     bound = result = scan = clipped = clipped_result = False
     for line in lines:
-        if (("kingfisherbirdid: unloaded" in line and not re.search(r"unloaded scanner=(?:[3-9]|1[0-4])\b", line))
+        if (("kingfisherbirdid: unloaded" in line and not re.search(r"unloaded scanner=(?:[3-9]|1[0-6]|18|19)\b", line))
                 or "reloaded plugin 'vise-luau.asi'" in line
                 or "kingfisherbirdid: tile lost" in line):
             tile = None
             bound = result = scan = clipped = clipped_result = False
         if "kingfisherbirdid: tile registered id=" in line:
             reg = re.search(r"tile registered id=([1-9]\d*) scanner=(\d+)\b", line)
-            if reg and reg[2] in ("3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14") and reg[1] == tile:
-                continue  # Resident versions can register the same id after v16.
-            tile = reg[1] if reg and reg[2] == "16" else None
+            if reg and reg[2] in ("3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "16", "18", "19") and reg[1] == tile:
+                continue  # Resident versions can register the same id after v20.
+            tile = reg[1] if reg and reg[2] == "20" else None
             bound = result = scan = clipped = clipped_result = False
         if "kingfisherbirdid: launch scanner=" in line:
-            if not re.search(r"launch scanner=16\b", line):
+            if not re.search(r"launch scanner=20\b", line):
                 tile = None
             bound = result = scan = clipped = clipped_result = False
         if "kingfisherbirdid: display pending" in line:
@@ -585,7 +587,7 @@ def live_phone(lines):
         if re.search(r"kingfisherbirdid: result bird=[1-9]\d* via ", line) and bound and scan:
             result = True
     require(tile, "Waiting for Bird ID phone registration")
-    print(f"Bird ID 16 registered. Latest launch, handset binding {bound}, scan {scan}, result {result}, "
+    print(f"Bird ID 20 registered. Latest launch, handset binding {bound}, scan {scan}, result {result}, "
           f"phone rectangle drawn {clipped}, result in rectangle {clipped_result}.")
     return bound, scan, result
 
@@ -701,7 +703,7 @@ def live_status(root, records, version=None):
                 menu_log = "\n".join(lines).rsplit("loaded plugin 'gbwphone8.asi'", 1)[-1]
                 require("gbwphone8: 4 rows attached to kingfisher_debug" in menu_log
                         and "gbwphone8: phone status received" in menu_log
-                        and "kingfisherbirdid: menu linked kingfisher_debug scanner=16" in menu_log,
+                        and "kingfisherbirdid: menu linked kingfisher_debug scanner=20" in menu_log,
                         "Waiting for the GBW main menu and Bird ID to exchange settings")
                 copies = list((root / "plugins/.vise-hot").glob(f"GBWPhone8.*.{pid}.asi"))
                 if copies:
@@ -818,7 +820,7 @@ def manage(mode, runner, package_dir=ROOT, grid=False, game=None, manual_bootstr
                 records.update((n, value) for n, value in old.items() if n in RETAINED)
                 if hot or records.keys() - old.keys() == MOTIONS:
                     blocked = [n for n, v in records.items() if old.get(n) != v and
-                               n not in HOT and not (n in (MOTIONS | MODEL_LAYERS) and n not in old)]
+                               n not in HOT and not (n in (MOTIONS | MODEL_LAYERS | {GLYPHS}) and n not in old)]
                     require(not blocked, f"No safe live binding for these changes: {blocked}")
                 if models_only:
                     require(MOTIONS <= old.keys() and all(old[n] == full[n] for n in MOTIONS),

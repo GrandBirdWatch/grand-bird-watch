@@ -8,15 +8,24 @@
 
 ## Bird ID
 
+Bird ID, bird names, map labels, the four new Progress entries and the GBW menu follow the game's text language. All 13 text packs are supported, including both Chinese and both Spanish editions. Changing languages keeps your saved calls and tracking target. The phone updates the icon title the next time it fills the home screen.
+
 Open the blackbird icon on the game phone. Bird ID can pick up calls from the ten seconds before you opened it. The list holds up to **30 individual birds**, ordered by last call. When it fills up, a new bird replaces the oldest entry outside active tracking. Entries survive silence and putting the phone away.
 
 Hold up or down to scroll. If a new call arrives while you read a bird’s details, returning to the list brings that call into view. Follow the game's lower-right prompts for your current keyboard or controller. Back returns from details to the list, then to the phone's home screen.
 
 With entries in the list, press **X / Space** for **Clear list**. Release the button, then press **A / Enter** to confirm or **B / Backspace** to cancel. Clearing the list stops tracking and removes the marker and highlight. Your guide progress stays intact. Follow the in-game prompts if you remapped the controls.
 
-By default, resting the cursor on a bird marks its last call on the radar. You can put the phone away and follow the marker. It moves only when Bird ID hears the bird again. Activate Focus within 30 metres of that bird to see a cyan highlight.
+Highlight a bird to preview its last call on the map. Leaving Bird ID clears the preview. Activate Focus within 30 metres of the bird to see its cyan highlight. To keep a marker with the phone put away, press **Triangle** (Xbox **Y**) in either the list or Details. The native prompt tells you what the button will do.
 
-After **two calls from the same bird**, Bird ID shows **Ready to track**. The small portrait stays at the last call until you press **Track bird**. Use the shortcut in the list, or open Details, release Confirm and press it again. The larger blackbird portrait now follows that bird on both maps, even with the phone put away or another entry highlighted. Use **Stop tracking** on that bird to return to its last call, or **Switch target** on another bird with two calls. Tracking lasts up to three minutes. It ends early if the bird moves more than 300 metres away, dies or cannot be located for five seconds. The entry stays in the list. Saved locations and calls without a live bird provide directions only.
+- **Track last call (fixed)** marks a single call or saved location. The marker only moves if the same bird calls again. Stay within 8 metres of the point for 3 seconds to clear it.
+- **Track bird (live)** is available after two calls from the same bird when the game can locate it. Its portrait follows the bird on both maps. If you already pinned the first call, press Triangle to stop fixed tracking and press it again to start live tracking.
+
+Press Triangle on another entry to switch targets or on the current entry to stop. The switch and stop prompts also distinguish fixed and live tracking. Confirm switches between the list and Details.
+
+Stopping manually removes the marker and the Focus highlight and keeps the call record. Stopping or clearing the list pauses guidance until you use a direction button to browse the list or start tracking again. New calls and reopening the app leave the map clear.
+
+Both modes end after three minutes or beyond 300 metres. Live tracking also ends if the bird dies or cannot be located for five seconds.
 
 Bird ID covers all 60 original guide entries, the four GBW species and additional birds outside the guide. It uses playback events and some bird movements to estimate which birds are calling. It can miss ambient sounds or mistake movements for calls. It records no audio and leaves discovery progress unchanged.
 
@@ -28,7 +37,7 @@ Set `--runner` to the folder containing the active `vodka.exe` or `larp.exe`. Na
 
 ### Hot update for the four-bird build
 
-Bird ID 14 supports independent hot updates of the phone script. The local Tequila Native port keeps the current controller and voice provider and copies up to 30 call locations in the order saved by Bird ID 13. It preserves the complete old file. No VFS rescan is needed.
+Bird ID 20 updates the phone and the native GBW debug menu. The Tequila Native port keeps the current controller and voice provider, copies up to 30 saved call locations from Bird ID 19 and preserves the old file. No VFS rescan is needed.
 
 The alpha.9 to alpha.10 update adds 18 versioned dictionaries and updates the plugin. Use the new package’s `manage.py hot` to preserve older dictionaries. In a live session, clear test birds, rescan VFS and confirm the new dictionaries are registered before selecting **Grand Bird Watch → 只重载观鸟模组**. Keep the texture provider running.
 
@@ -51,7 +60,9 @@ The optional guide adds entries 61–64 under **Progress → Animals → Birds**
 
 ## Debug menu
 
-Open **F4 → Extensions & Custom Menus → Grand Bird Watch**. Choose **鸟类调试** for bird tools or **手机 APP** for phone settings. The bird tools group field searches, previews, habitats and diagnostics by species. Tequila also groups species actions and calls under **行为与鸣声**. Use the menu's return row to go up one level.
+Open **F4 → Extensions & Custom Menus → Grand Bird Watch**. The four sections are **Bird debugging**, **Habitat map**, **Phone app** and **Mod maintenance**. Bird tools cover field search, behavior and calls, animation preview and species status. The standard build also has a separate spawn test page. The map shares the selected species. Logging and the GBW reload command live under maintenance. Use the Back row to move up one level.
+
+When VISE lacks glyphs in its menu font, some controls use alternative terms. On hosts without the required script, those menus use a supported language. This affects the debug menu only.
 
 Select a species and press its action. Playback, repeat, audio previews and fixed spawns first remove manual test birds across all four species, cancel outstanding test spawns and clean up test props. Wild birds remain. Only the latest action plays. If cleanup times out, playback is cancelled.
 

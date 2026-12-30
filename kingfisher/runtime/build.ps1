@@ -31,6 +31,8 @@ try {
     Copy-Item -LiteralPath "$PSScriptRoot/../KingfisherPerches.luau" -Destination "$package/scripts" -Force
     Copy-Item -LiteralPath "$PSScriptRoot/../KingfisherPlumage.luau" -Destination "$package/scripts" -Force
     Copy-Item -LiteralPath "$PSScriptRoot/../KingfisherBirdID.luau" -Destination "$package/scripts" -Force
+    New-Item -ItemType Directory -Path "$package/scripts/KingfisherGrid" -Force | Out-Null
+    Copy-Item -LiteralPath "$PSScriptRoot/../phone/gbw_glyphs_18_f7539447.png" -Destination "$package/scripts/KingfisherGrid" -Force
     # Only the published C ABI is needed in the exception-free plugin.
     $header=Get-Content -Raw -LiteralPath "$dep/plugins/vise-menu/src/plugin_menu_registry.hpp"
     $start=$header.IndexOf('#define VISE_MENU_EXT_ABI_MAJOR')

@@ -1,12 +1,36 @@
 // Included inside kf after Controller. VISE owns the page and copies all text.
 namespace menu {
+namespace loc=gbwmenu;
+namespace stdtext=gbwstd;
 using Api=vise_menu_ext_v1;
 using Handle=vise_menu_ext_handle_t;
 constexpr char id[]="kingfisher_debug";
 
+// The public VISE extension ABI offers one external page. Navigation changes
+// visibility on existing handles, so list values survive Back and re-entry.
+enum Page : U {
+    Home=1, Birds=2, Map=4, Phone=8, Service=16,
+    Field=32, SpawnTest=64, Behaviour=128, Preview=256, Details=512
+};
+constexpr U primary=Birds|Map|Phone|Service;
+constexpr U sections=Field|SpawnTest|Behaviour|Preview|Details;
+constexpr U tests=SpawnTest|Behaviour|Preview;
+static std::atomic<U> current{Home};
+static std::atomic<bool> dirty{true};
+template<U from,U to> static void VISE_CALL navigate(void*) {
+    U before=current.load();
+    if((before&from) && current.compare_exchange_strong(before,to)) dirty.store(true);
+}
+
 // VISE can dispatch actions on the overlay thread. The game script consumes
 // the bits, including keyboard requests, before reading or changing the world.
 template<Command command> static void VISE_CALL request(void*) {
+    // The registry may finish dispatching a click after its row was hidden.
+    if constexpr(command==ReloadBirds || command==Report) {
+        if(current.load()!=Service) return;
+    } else if constexpr(command==ClearBirds) {
+        if(!(current.load()&(Birds|tests))) return;
+    }
     if constexpr(command==Spawn) spawnClicks.fetch_add(1);
     else if constexpr(command==SpawnPerched) {
         if(previewMenu::hold.load()) queueCommand(SiteSpawn);
@@ -20,8 +44,8 @@ static void VISE_CALL rateChanged(void*,int32_t index) {
     if(U(index)<std::size(rates)) Habitat::rateIndex.store(U(index));
 }
 static void VISE_CALL autoScanChanged(void*,int32_t enabled) {Habitat::autoScan.store(enabled!=0);}
-// The order here is the order on screen. Keep each species' actions next
-// to the selector, above map options, counters and maintenance tools.
+// Native actions grouped by bird. The shared action list lives on a separate
+// page, so changing a page never has to stop a playing animation.
 struct Action {U kind; const char* label; const char* hint; vise_menu_action_fn callback;};
 constexpr Action actions[]{
     {0,"翠鸟俯冲捕鱼并返回","在镜头内找一处水边栖枝，生成新翠鸟，捕鱼后返回。",request<TestHunt>},
@@ -61,18 +85,9 @@ constexpr Action tools[]{
     {0,"写入调试日志","把鸟鸣、动画和捕食统计写入 vise.log。",request<Report>},
 };
 enum Row {Refresh,Natural,Result,Perches,Herons,Location,State,Spawns,Prey,Activity,Feeding,Label,Logs,Scale,Count};
-constexpr const char* labels[Count]={"野生鸟刷新","野生翠鸟（120 米）","操作结果","地图标记","鸟类种群","定位","状态","已生成 / 等待 / 失败","猎物","发现 / 鸟鸣","捕猎 / 返回 / 进食","图鉴名称","日志条数","新鸟大小"};
+constexpr loc::Word labels[Count]={stdtext::respawn,stdtext::nearby,loc::label(46),loc::label(53),stdtext::population,
+    loc::label(47),stdtext::state,stdtext::counts,stdtext::prey,stdtext::sightings,stdtext::meals,loc::label(48),stdtext::logs,stdtext::size};
 
-// The public VISE extension ABI offers one external page. Each row has
-// an explicit parent and an optional visibility predicate, evaluated together.
-enum Page : U {Home=1, Birds=2, Field=4, Preview=8, Map=16, Service=32, Phone=64};
-constexpr U sections=Field|Preview|Map|Service;
-static std::atomic<U> current{Home};
-static std::atomic<bool> dirty{true};
-template<U from,U to> static void VISE_CALL navigate(void*) {
-    U before=current.load();
-    if((before&from) && current.compare_exchange_strong(before,to)) dirty.store(true);
-}
 static void signalPhone(bool active) {
 #ifndef KF_TEST
     if(game::host && game::host->emit_event)
@@ -82,8 +97,9 @@ static void signalPhone(bool active) {
     (void)active;
 #endif
 }
-enum Gate : U {Always,MapOn,Orient,General,Specific,Variant};
+enum Gate : U {Always,MapOn,Orient,Variant};
 struct Panel {
+    U language{};
     const Api* owner{};
     Handle page{},rows[Count]{},result{},colors{},habitat{},nearbyRow{};
     struct Entry {
@@ -94,18 +110,48 @@ struct Panel {
     };
     Entry entries[96]{};
     size_t used=0;
-    U previous=~0u;
+    struct View {
+        U section{},kind{},clip{};
+        bool fixed{},pins{};
+        bool operator==(const View&) const=default;
+    } previous;
     Handle* track(U pages,U kinds=15,Gate gate=Always,U variant=0) {
         if(used==std::size(entries)) return nullptr;
         auto& e=entries[used++];
         e.pages=pages;e.kinds=kinds;e.gate=gate;e.variant=variant;
         return &e.handle;
     }
+    const char* text(const char* raw) const {
+        return gbwglyph::safe(raw,language);
+    }
+    bool setInfo(Handle handle,const char* value) const {
+        return owner->set_info_text(handle,text(value))==VISE_OK;
+    }
+    bool action(U pages,const char* label,const char* desc,vise_menu_action_fn fn,U kinds=15,Gate gate=Always) {
+        auto* slot=track(pages,kinds,gate);
+        return slot && owner->register_action(id,text(label),text(desc),fn,nullptr,slot)==VISE_OK;
+    }
+    bool toggle(U pages,const char* label,const char* desc,bool value,vise_menu_toggle_fn fn,U kinds=15,Gate gate=Always) {
+        auto* slot=track(pages,kinds,gate);
+        return slot && owner->register_toggle(id,text(label),text(desc),value,fn,nullptr,slot)==VISE_OK;
+    }
+    template<size_t N>
+    bool list(U pages,const char* label,const char* desc,const char* const (&options)[N],U value,vise_menu_int_fn fn,
+              U kinds=15,Gate gate=Always,U variant=0,void* data=nullptr,U count=N) {
+        // VISE copies the strings in one call. Keep label, hint and choices
+        // within the lifetime of the font adapter's scratch buffers.
+        static_assert(N+2<=64);
+        if(!count || count>N || value>=count) return false;
+        const char* choices[N]{};
+        for(U i=0;i<count;++i) choices[i]=text(options[i]);
+        auto* slot=track(pages,kinds,gate,variant);
+        return slot && owner->register_list(id,text(label),text(desc),choices,count,value,fn,data,slot)==VISE_OK;
+    }
     bool visibility() {
         const U k=selectedSpecies.load(),section=current.load(),selected=previewMenu::group.load();
-        const bool open=previewMenu::open.load(),fixed=previewMenu::hold.load(),pins=shore::mapMode.load()!=0;
+        const bool fixed=previewMenu::hold.load(),pins=shore::mapMode.load()!=0;
         if(k>=speciesCount || selected>=previewMenu::count) return false;
-        const U state=section|(k<<8)|(selected<<10)|(U(open)<<16)|(U(fixed)<<17)|(U(pins)<<18);
+        const View state{section,k,selected,fixed,pins};
         if(state==previous) return true;
         for(size_t i=0;i<used;++i) {
             auto& e=entries[i];
@@ -114,37 +160,34 @@ struct Panel {
                 case Always:break;
                 case MapOn:show=show && pins;break;
                 case Orient:show=show && (k || fixed);break;
-                case General:show=show && open;break;
-                case Specific:show=show && !open;break;
-                case Variant:show=show && open && e.variant==selected && clips::groups[selected].count>1;break;
+                case Variant:show=show && e.variant==selected;break;
             }
             if(show==e.visible) continue;
             if(owner->set_visible(e.handle,show)!=VISE_OK) return false;
             e.visible=show;
         }
-        if((previous&127)!=section) signalPhone(section==Phone);
+        if(previous.section!=section) signalPhone(section==Phone);
         previous=state;
         return true;
     }
     bool addPreview() {
         using namespace previewMenu;
+        const U l=language;
+        static_assert(count==std::size(loc::clips));
+        const char* groups[count]{};
+        for(U i=0;i<count;++i) groups[i]=loc::clips[i][l];
         constexpr const char* numbers[]={"1","2","3","4","5","6","7","8","9","10","11","12","13","14","15","16","17","18","19"};
-        if(owner->register_toggle(id,"通用动作","开启后选择通用动作，关闭后回到所选鸟种的专属动作。",
-                                  open.load(),expand,nullptr,track(Preview))!=VISE_OK ||
-           owner->register_list(id,"选择动作","选择动作类别。",names,count,group.load(),choose,nullptr,
-                                track(Preview,15,General))!=VISE_OK) return false;
+        if(!list(Preview,loc::selectClip[l],l==12?"选择动作类别。":loc::hints[2][l],groups,group.load(),choose)) return false;
         for(U i=0;i<count;++i) {
             const U n=clips::groups[i].count;
             if(n<=1) continue;
-            if(n>std::size(numbers) || owner->register_list(id,"动作编号","选择同一动作的不同版本。",numbers,n,
-               variant[i].load(),number,&variant[i],track(Preview,15,Variant,i))!=VISE_OK) return false;
+            if(!list(Preview,loc::variant[l],l==12?"选择同一动作的不同版本。":loc::hints[2][l],numbers,
+                     variant[i].load(),number,15,Variant,i,&variant[i],n)) return false;
         }
-        if(owner->register_action(id,"播放所选动作一次","播放结束后保持最后一帧。",
-                                  previewMenu::play,nullptr,track(Preview,15,General))!=VISE_OK) return false;
+        if(!action(Preview,loc::label(37)[l],l==12?"播放结束后保持最后一帧。":loc::states[5][l],previewMenu::play)) return false;
         constexpr vise_menu_action_fn stage[]={fishStage<0>,fishStage<1>,fishStage<2>};
         for(U i=0;i<std::size(stage);++i)
-            if(owner->register_action(id,fishing[i],"单独预览这一段动作，不生成鱼。",stage[i],nullptr,
-                                      track(Preview,1,General))!=VISE_OK) return false;
+            if(!action(Behaviour,loc::actions[i+3][l],l==12?"单独预览这一段动作，不生成鱼。":loc::hints[0][l],stage[i],1)) return false;
         return true;
     }
     void detach(const Api* api) {
@@ -152,165 +195,223 @@ struct Panel {
         *this={};
         current.store(Home);
     }
-    bool mount(const Api* api) {
+    bool mount(const Api* api,U gameLanguage=gbwstd::current.load()) {
+        const U l=gbwglyph::language(gameLanguage);
+        language=l;
         if(!api || api->size<offsetof(Api,set_visible)+sizeof(api->set_visible) ||
            api->abi_major!=VISE_MENU_EXT_ABI_MAJOR || !api->register_submenu ||
            !api->register_list || !api->register_toggle || !api->set_visible ||
            !api->unregister_submenu || !api->register_action || !api->register_info ||
            !api->set_info_text || !api->is_menu_open) return false;
-        if(api->register_submenu(id,"Grand Bird Watch","选择鸟类调试或手机 APP。使用返回上级切换分组。",&page)!=VISE_OK)
+        if(api->register_submenu(id,text("Grand Bird Watch"),text(stdtext::help[l]),&page)!=VISE_OK)
             return false;
         owner=api;current.store(Home);
         auto fail=[&]{detach(api);return false;};
-        auto action=[&](U pages,const char* label,const char* desc,vise_menu_action_fn fn,U kinds=15,Gate gate=Always){
-            return api->register_action(id,label,desc,fn,nullptr,track(pages,kinds,gate))==VISE_OK;
-        };
         auto report=[&](U pages,const char* label,Handle& h,U kinds=15,Gate gate=Always){
             auto* slot=track(pages,kinds,gate);
-            if(!slot || api->register_info(id,label,"等待中",slot)!=VISE_OK) return false;
+            if(!slot || api->register_info(id,text(label),text(loc::wait[l]),slot)!=VISE_OK) return false;
             h=*slot;return true;
         };
         auto info=[&](U pages,Row i,U kinds=15,Gate gate=Always){
-            return report(pages,labels[i],rows[i],kinds,gate);
+            return report(pages,labels[i][l],rows[i],kinds,gate);
         };
-        if(!action(Home,"鸟类调试","选择鸟种，查找野鸟或预览动作。",navigate<Home,Birds>) ||
-           !action(Home,"手机 APP","听声辨鸟的设置和状态。",navigate<Home,Phone>) ||
-           !action(Birds|Phone,"返回上级","返回观鸟主菜单。",navigate<Birds|Phone,Home>) ||
-           !action(sections,"返回上级","返回鸟类调试。",navigate<sections,Birds>)) return fail();
+        if(!action(Home,loc::pages[0][l],l==12?"选择鸟种，查找野鸟或预览动作。":loc::linkHint(0,l),navigate<Home,Birds>) ||
+           !action(Home,loc::pages[5][l],l==12?"显示所选鸟种的生成点，调整地图范围。":loc::linkHint(5,l),navigate<Home,Map>) ||
+           !action(Home,loc::pages[1][l],l==12?"听声辨鸟的设置和状态。":loc::linkHint(1,l),navigate<Home,Phone>) ||
+           !action(Home,loc::maintenance[l],l==12?"写入调试日志或重载观鸟模组。":loc::label(56)[l],navigate<Home,Service>) ||
+           !action(primary,stdtext::back[l],l==12?"返回观鸟主菜单。":loc::pages[7][l],navigate<primary,Home>) ||
+           !action(sections,stdtext::back[l],l==12?"返回鸟类调试。":loc::pages[8][l],navigate<sections,Birds>)) return fail();
         const char* names[speciesCount]{};
-        for(U i=0;i<speciesCount;++i) names[i]=species[i].zh;
-        if(api->register_list(id,"选择鸟种","筛选当前鸟种的动作与工具。",names,speciesCount,
-                              selectedSpecies.load(),selectSpecies,nullptr,track(Birds|sections))!=VISE_OK ||
-           !action(Birds,"野外查找","单次查找、定位与野生鸟。",navigate<Birds,Field>) ||
-           !action(Birds,"动作预览","生成测试鸟，切换专属动作或通用动作。",navigate<Birds,Preview>) ||
-           !action(Birds,"栖息地","地图范围与标记。",navigate<Birds,Map>) ||
-           !action(Birds,"诊断维护","查看图鉴、羽色与运行状态。",navigate<Birds,Service>)) return fail();
+        for(U i=0;i<speciesCount;++i) names[i]=loc::species[i][l];
+        if(!list(Birds|sections|Map,loc::selectSpecies[l],l==12?"鸟类调试和栖息地地图共用所选鸟种。":loc::selectSpecies[l],
+                 names,selectedSpecies.load(),selectSpecies) ||
+           !action(Birds,loc::pages[2][l],l==12?"单次查找、定位与野生鸟。":stdtext::find[l],navigate<Birds,Field>) ||
+           !action(Birds,loc::spawnTest[l],l==12?"选择生成方式，在眼前或栖息地生成测试鸟。":stdtext::spawnMode[l],navigate<Birds,SpawnTest>) ||
+           !action(Birds,loc::pages[3][l],l==12?"查看所选鸟种的专属动作和鸣声。":loc::linkHint(3,l),navigate<Birds,Behaviour>) ||
+           !action(Birds,loc::pages[4][l],l==12?"按类别和编号预览通用动作。":loc::linkHint(4,l),navigate<Birds,Preview>) ||
+           !action(Birds,loc::speciesState[l],l==12?"查看图鉴、羽色与鸟种状态。":loc::linkHint(6,l),navigate<Birds,Details>)) return fail();
         // Both variants occupy a single visible slot with their original
         // controller callbacks. The 120 metre locator is independent of ID.
-        if(!info(Field|Service,Location) || !info(Field,Natural,1) ||
-           !report(Field,"上次查找（120 米）",nearbyRow,14)) return fail();
         for(U i:{1u,3u}) {
             const auto& a=spawnActions[i];
-            if(!action(Field,a.label,a.hint,a.callback,a.kind?14:1)) return fail();
+            if(!action(Field,(a.kind?stdtext::find:stdtext::findKf)[l],stdtext::pin[l],a.callback,a.kind?14:1)) return fail();
         }
-        if(api->register_toggle(id,"野外自然生成","允许在野外遇到夜鹭、乌鸫和夜鹰。",
-                                wildEnabled.load(),toggleWild,nullptr,track(Field,14))!=VISE_OK ||
-           api->register_list(id,"野生翠鸟出现频率","每处栖枝独立判断，默认 3 倍。",
-                              rates,std::size(rates),Habitat::rateIndex.load(),rateChanged,nullptr,track(Field,1))!=VISE_OK ||
-           !action(Field,"刷新附近野生鸟","刷新 120 米内的野生鸟。",request<RespawnNearby>,1) ||
+        if(!info(Field,Location) || !info(Field,Natural,1) || !report(Field,stdtext::last[l],nearbyRow,14) ||
+           !toggle(Field,stdtext::wild[l],l==12?"允许在野外遇到夜鹭、乌鸫和夜鹰。":stdtext::natural[l],
+                   wildEnabled.load(),toggleWild,14) ||
+           !list(Field,stdtext::rate[l],l==12?"每处栖枝独立判断，默认 3 倍。":"3x",rates,Habitat::rateIndex.load(),rateChanged,1) ||
+           !toggle(Field,stdtext::automatic[l],l==12?"每 4.5 秒在 120 米内查找可用栖枝。":"4.5 s / 120 m",
+                   Habitat::autoScan.load(),autoScanChanged,1) ||
+           !action(Field,stdtext::refresh[l],l==12?"刷新 120 米内的野生鸟。":"120 m",request<RespawnNearby>,1) ||
            !info(Field,Refresh,1)) return fail();
-        constexpr const char* views[]={"右侧","斜侧","正面","左侧","背面"};
+        const char* views[std::size(loc::views)]{};
+        for(U i=0;i<std::size(views);++i) views[i]=loc::views[i][l];
         static_assert(std::size(views)==std::size(previewMenu::angles));
-        constexpr const char* modes[]={"按自然习性活动","固定原地"};
-        if(!report(Preview,"动作进度",result) ||
-           api->register_list(id,"生成方式","自然活动或固定原地。切换方式会结束当前预览。",
-                              modes,2,previewMenu::hold.load(),previewMenu::setMode,nullptr,track(Preview))!=VISE_OK ||
-           api->register_list(id,"观察角度","原地转动预览鸟。",
-                              views,std::size(views),previewMenu::angle.load(),previewMenu::orient,nullptr,
-                              track(Preview,15,Orient))!=VISE_OK ||
-           !action(Preview,"在眼前生成","按所选方式在镜头前生成。",viewSpawn)) return fail();
+        const char* modes[]={stdtext::natural[l],loc::modes[1][l]};
+        if(!list(SpawnTest,stdtext::spawnMode[l],l==12?"自然活动或固定原地。切换方式会结束当前预览。":loc::hints[3][l],
+                 modes,previewMenu::hold.load(),previewMenu::setMode) ||
+           !list(tests,loc::label(40)[l],l==12?"原地转动预览鸟。":loc::pages[4][l],
+                 views,previewMenu::angle.load(),previewMenu::orient,15,Orient) ||
+           !action(SpawnTest,stdtext::spawn[l],l==12?"按所选方式在镜头前生成。":stdtext::spawnMode[l],viewSpawn)) return fail();
         for(U i:{0u,2u}) {
             const auto& a=spawnActions[i];
-            if(!action(Preview,a.label,a.hint,a.callback,a.kind?14:1)) return fail();
+            if(!action(SpawnTest,(a.kind?stdtext::site:stdtext::perch)[l],l==12?a.hint:"120 m",a.callback,a.kind?14:1)) return fail();
+        }
+        if(!info(SpawnTest,Scale,1) ||
+           !action(SpawnTest,stdtext::scale[l],l==12?tools[2].hint:stdtext::size[l],tools[2].callback,1)) return fail();
+        for(U i=0;i<std::size(actions);++i) {
+            const auto& a=actions[i];
+            const U n=i<3?i+2:i+7;
+            if(!action(Behaviour,loc::label(n)[l],l==12?a.hint:loc::hint(n,l),a.callback,1u<<a.kind)) return fail();
         }
         if(!addPreview()) return fail();
-        for(const auto& a:actions)
-            if(!action(Preview,a.label,a.hint,a.callback,1u<<a.kind,Specific)) return fail();
         for(U i:{0u,1u}) {
             const auto& a=tools[i];
-            if(!action(Preview,a.label,a.hint,a.callback,1,Specific)) return fail();
+            if(!action(Behaviour,loc::actions[i+6][l],l==12?a.hint:loc::hints[1][l],a.callback,1)) return fail();
         }
-        if(!action(Preview,"清除所有测试鸟","清理测试鸟、道具和待生成任务，保留野生鸟。",request<ClearBirds>) ||
-           !info(Preview|Field|Service,Result)) return fail();
-        constexpr const char* zooms[]={"全图","2 公里","500 米","仅显示标记"};
-        if(!report(Map,"活动规律",habitat,14) ||
-           api->register_toggle(id,"自动搜索栖枝","每 4.5 秒在 120 米内查找可用栖枝。",
-                                Habitat::autoScan.load(),autoScanChanged,nullptr,track(Map,1))!=VISE_OK ||
-           api->register_toggle(id,"地图显示全部生成点","按距离分批显示，每批最多 24 个标记。",
-                                shore::mapMode.load(),shore::mapChanged,nullptr,track(Map))!=VISE_OK ||
-           api->register_list(id,"地图范围","以导航点为中心，没有导航点时以玩家为中心。",
-                              zooms,4,shore::mapView.load(),shore::zoomChanged,nullptr,track(Map,15,MapOn))!=VISE_OK ||
-           api->register_toggle(id,"只看高处栖枝","仅显示水边的高处栖枝。",
-                                shore::elevated.load(),shore::heightChanged,nullptr,track(Map,1,MapOn))!=VISE_OK ||
+        if(!action(Birds|tests,loc::label(38)[l],l==12?"清理测试鸟、道具和待生成任务，保留野生鸟。":loc::hints[0][l],request<ClearBirds>) ||
+           !report(tests,loc::label(39)[l],result) || !info(tests|Field,Result)) return fail();
+        const char* zooms[std::size(loc::zooms)]{};
+        for(U i=0;i<std::size(zooms);++i) zooms[i]=loc::zooms[i][l];
+        if(!toggle(Map,stdtext::points[l],l==12?"按距离分批显示，每批最多 24 个标记。":loc::hints[5][l],
+                   shore::mapMode.load(),shore::mapChanged) ||
+           !list(Map,loc::label(50)[l],l==12?"以导航点为中心，没有导航点时以玩家为中心。":loc::hints[6][l],
+                 zooms,shore::mapView.load(),shore::zoomChanged,15,MapOn) ||
+           !toggle(Map,loc::label(52)[l],l==12?"仅显示水边的高处栖枝。":stdtext::shore[l],
+                   shore::elevated.load(),shore::heightChanged,1,MapOn) ||
            !info(Map,Perches,15,MapOn) ||
-           !action(Map,"下一批地图标记","显示接下来的 24 个生成点。",shore::next,15,MapOn)) return fail();
-        if(!report(Service,"羽色贴图",colors) || !info(Service,Label) ||
-           !info(Service,Herons,1) || !info(Service,State,1) || !info(Service,Spawns,1) ||
-           !info(Service,Prey,1) || !info(Service,Activity,1) || !info(Service,Feeding,1) ||
-           !info(Service,Scale,1) || !info(Service,Logs,1)) return fail();
-        for(U i:{2u,3u}) {
-            const auto& a=tools[i];
-            if(!action(Service,a.label,a.hint,a.callback,1)) return fail();
-        }
-        if(!action(Service,"只重载观鸟模组","仅热切换 Grand Bird Watch。",request<ReloadBirds>) ||
+           !action(Map,loc::label(51)[l],l==12?"显示接下来的 24 个生成点。":loc::hints[5][l],shore::next,15,MapOn)) return fail();
+        if(!report(Details,loc::label(45)[l],colors) || !info(Details,Label) ||
+           !report(Details,loc::label(54)[l],habitat,14) ||
+           !info(Details,Herons,1) || !info(Details,State,1) || !info(Details,Spawns,1) ||
+           !info(Details,Prey,1) || !info(Details,Activity,1) || !info(Details,Feeding,1)) return fail();
+        if(!action(Service,stdtext::log[l],l==12?tools[3].hint:"vise.log",tools[3].callback) ||
+           !info(Service,Logs) ||
+           !action(Service,loc::label(56)[l],l==12?"仅热切换 Grand Bird Watch。":"Grand Bird Watch",request<ReloadBirds>) ||
            !visibility()) return fail();
         status("VISE debug menu ready");
         return true;
     }
     bool refresh(const Controller& c) {
-        if(!visibility() || owner->set_info_text(result,c.preview.info)!=VISE_OK) return false;
-        const U k=selectedSpecies.load();
-        if(owner->set_info_text(colors,plumage.describe(k))!=VISE_OK) return false;
-        if(k) {
-            const char* site=k==1?"白天栖息，夜晚到浅水区觅食":k==2?"白天觅食鸣唱，夜间栖息":"白天伏睡，夜间飞行鸣叫";
-            if(owner->set_info_text(rows[Perches],shore::mapInfo)!=VISE_OK) return false;
-            const auto& d=additionalNames[k-1];
-            return owner->set_info_text(habitat,site)==VISE_OK &&
-                   owner->set_info_text(nearbyRow,c.census[k][0]?c.census[k]:"未查找")==VISE_OK &&
-                   owner->set_info_text(rows[Label],d.registered?"已注册":d.stopped?"暂不可用":"等待中")==VISE_OK &&
-                   owner->set_info_text(rows[Location],c.locator.info)==VISE_OK &&
-                   owner->set_info_text(rows[Result],c.feedback)==VISE_OK;
+        if(!visibility()) return false;
+        const U l=language,k=selectedSpecies.load();
+        if(k>=speciesCount) return false;
+        char logs[16];
+        std::snprintf(logs,sizeof logs,"%u",c.reports);
+        if(previous.section==Service) return setInfo(rows[Logs],logs);
+        const auto& p=c.preview;
+        const char* progress=loc::states[p.state][l];
+        const std::string_view source=p.info;
+        if(p.state==Preview::Failed) {
+            if(source.ends_with("请朝向地面") || source.ends_with("请选择平坦地面")) progress=stdtext::lookDown[l];
+            if(source.ends_with("动作加载超时")) progress=stdtext::timeout[l];
+            if(source.ends_with("重扫资源")) progress=stdtext::rescan[l];
         }
-        const char* state=c.mode==Mode::Finding?"Finding visible perch":
-            c.mode==Mode::DebugSpawn?"Spawning on perch":
-            c.staying && c.automatic?"Watching water":
-            c.staying?"Perched - Stop to release":c.opening?"On home perch":
-            c.fromBranch() && c.current.dict==seek.dict?"Flying to water":
-            c.mode==Mode::Idle && !c.jobs.empty()?"Spawning":
-            c.mode==Mode::Idle?(c.pending.waiting?"Loading fish":"Ambient"):
-            c.mode==Mode::Loading?"Loading animation":c.mode==Mode::Starting?"Starting animation":
-            c.current.dict==seek.dict?"Looking for perch":c.current.dict==rest.dict?"Resting on perch":
-            c.current.dict==hunt.dict?"Hover and dive":c.current.dict==carry.dict?"Return to perch":
-            c.swallowed?"Swallow and rest":"Stun fish";
-        char progress[80],spawns[48],activity[48],feeding[48],logs[48];
+        char preview[192]{};
+        if(l==12) progress=p.info;
+        else if(p.state!=Preview::Empty && p.group<=previewMenu::count && p.kind<speciesCount) {
+            const char* clip=p.still?loc::modes[1][l]:
+                p.overrideClip.dict==daySleep.dict?loc::actions[14][l]:
+                p.overrideClip.dict==nightCall.dict?loc::actions[15][l]:
+                walkTake(p.overrideClip)?loc::actions[10][l]:
+                p.overrideClip.dict==wormPull.dict?loc::actions[11][l]:
+                p.overrideClip.dict==heronIdle.dict?loc::actions[8][l]:
+                p.overrideClip.dict?loc::actions[p.kind==1?9:p.kind==2?12:p.kind==3?16:0][l]:
+                p.group==previewMenu::count?loc::actions[3+p.variant%3][l]:loc::clips[p.group][l];
+            if(p.kind==2 && !p.still && (walkTake(p.overrideClip) || songIndex(p.overrideClip)!=~0u))
+                std::snprintf(preview,sizeof preview,"%s %u / %.2f s / %s",clip,1+(walkTake(p.overrideClip)?p.walks.last:p.songs.last),p.overrideClip.ms*.001f,progress);
+            else if(p.still || p.overrideClip.dict || p.group==previewMenu::count)
+                std::snprintf(preview,sizeof preview,"%s / %s",clip,progress);
+            else std::snprintf(preview,sizeof preview,"%s %u / %s",clip,p.variant+1,progress);
+            progress=preview;
+        }
+        if(!setInfo(result,progress)) return false;
+        char color[96];
+        const U mask=(plumage.mask>>(3*k))&7;
+        const U loaded=(mask&1)+((mask>>1)&1)+(mask>>2);
+        const char* pool=plumage.source==Plumage::Serving?(loaded==3?loc::loaded[l]:loc::states[2][l]):
+            plumage.source==Plumage::Offline?loc::offline[l]:loc::wait[l];
+        std::snprintf(color,sizeof color,"%s %u/3",pool,loaded);
+        if(!setInfo(colors,!plumage.subscribed?loc::unavailable[l]:!plumage.replied?loc::wait[l]:color)) return false;
+        const auto& d=k?additionalNames[k-1]:discovery;
+        const char* guide=d.registered?loc::registered[l]:d.stopped?loc::unavailable[l]:loc::wait[l];
+        const char* feedback=stdtext::feedback(c.feedback,l);
+        const std::string_view m=shore::mapInfo;
+        char map[144];
+        if(auto sep=m.find(" | ");sep!=m.npos)
+            std::snprintf(map,sizeof map,"%s%s",m.starts_with("Waypoint")?loc::waypoint[l]:loc::player[l],m.data()+sep);
+        else std::snprintf(map,sizeof map,"%s",m=="Off"?loc::off[l]:m=="No indexed sites"?loc::miss[l]:loc::unavailable[l]);
+        const std::string_view pos=c.locator.info;
+        char location[160];
+        const auto a=pos.find(" / "),b=pos.rfind(" / ");
+        if(a!=pos.npos && a!=b)
+            std::snprintf(location,sizeof location,"%s / %s%s",stdtext::direction(pos.substr(0,a))[l],
+                          stdtext::direction(pos.substr(a+3,b-a-3))[l],pos.data()+b);
+        else std::snprintf(location,sizeof location,"%s",stdtext::direction(pos)[l]);
+        if(k) {
+            unsigned wild{},test{},pending{};
+            char counts[128];
+            const bool read=std::sscanf(c.census[k],"%u wild / %u test / %u pending",&wild,&test,&pending)==3;
+            if(read) std::snprintf(counts,sizeof counts,"%s  %u / %u / %u",stdtext::wildCounts[l],wild,test,pending);
+            return setInfo(rows[Perches],map) && setInfo(habitat,loc::periods[k-1][l]) &&
+                   setInfo(nearbyRow,read?counts:loc::none[l]) && setInfo(rows[Label],guide) &&
+                   setInfo(rows[Location],location) && setInfo(rows[Result],feedback);
+        }
+        const char* state=c.mode==Mode::Finding?stdtext::searching[l]:
+            c.mode==Mode::DebugSpawn?stdtext::perch[l]:
+            c.staying || c.opening?stdtext::branch[l]:
+            c.fromBranch() && c.current.dict==seek.dict?loc::actions[0][l]:
+            c.mode==Mode::Idle && !c.jobs.empty()?loc::states[1][l]:
+            c.mode==Mode::Idle?(c.pending.waiting?loc::states[2][l]:stdtext::natural[l]):
+            c.mode==Mode::Loading?loc::states[2][l]:c.mode==Mode::Starting?loc::states[3][l]:
+            c.current.dict==seek.dict?stdtext::searching[l]:c.current.dict==rest.dict?stdtext::branch[l]:
+            c.current.dict==hunt.dict?loc::actions[3][l]:c.current.dict==carry.dict?loc::actions[4][l]:loc::actions[5][l];
+        char phase[120],spawns[48],activity[48],feeding[48];
         if(c.mode==Mode::Playing && !c.staying && !c.opening) {
-            std::snprintf(progress,sizeof progress,"%s %.0f%%",state,c.phase*100.f);
-            state=progress;
+            std::snprintf(phase,sizeof phase,"%s %.0f%%",state,c.phase*100.f);
+            state=phase;
         }
         std::snprintf(spawns,sizeof spawns,"%u / %zu / %u",c.spawned,c.jobs.size(),c.failed);
         std::snprintf(activity,sizeof activity,"%u / %u",c.sightings,c.whistle.count);
         std::snprintf(feeding,sizeof feeding,"%u / %u / %u",c.launches,c.successes,c.meals);
-        std::snprintf(logs,sizeof logs,"%u",c.reports);
-        char prey[48];
-        const char* fish=c.pending.waiting?"Loading fish":c.lastCatch;
+        char prey[112];
+        const std::string_view last=c.lastCatch;
+        const char* fish=c.pending.waiting?loc::states[2][l]:last=="None"?"-":last=="Swallowed"?stdtext::done[l]:stdtext::caught[l];
         if(c.fish.valid() || c.swallowed) {
             if(c.strikes && !c.swallowed)
-                std::snprintf(prey,sizeof prey,"Strikes: %u / Fish %.0f%%",c.strikes,c.fishRatio*100);
-            else std::snprintf(prey,sizeof prey,"%s / Fish %.0f%%",
-                               c.swallowed?"Swallowed":c.caught?"Caught":"就绪",c.fishRatio*100);
+                std::snprintf(prey,sizeof prey,"%s %u / %.0f%%",stdtext::hits[l],c.strikes,c.fishRatio*100);
+            else std::snprintf(prey,sizeof prey,"%s / %.0f%%",
+                               c.swallowed?stdtext::done[l]:c.caught?stdtext::caught[l]:loc::ready[l],c.fishRatio*100);
             fish=prey;
         }
         const auto& survey=c.flight.natural;
-        char found[48];
-        const char* natural="None detected";
-        if(!survey.scanned) natural="Off / use Find Kingfisher";
-        else if(!survey.readable) natural="Scan unavailable";
-        else if(survey.count) {
-            std::snprintf(found,sizeof found,"Yes / %u / Nearest %.1f m",survey.count,survey.nearest);
-            natural=found;
-        } else if(survey.unknown) natural="Origin unknown";
         const auto& h=c.habitat;
-        if(survey.scanned && h.closest.valid() && h.local) {
-            std::snprintf(found,sizeof found,"%u nearby / Nearest %.1f m",h.native+h.local,h.nearest);
+        const bool local=h.closest.valid() && h.local;
+        char found[96];
+        const char* natural=survey.unknown?stdtext::unknown[l]:loc::miss[l];
+        if(!survey.scanned) natural=loc::none[l];
+        else if(!survey.readable && !local) natural=loc::unavailable[l];
+        else if(survey.count || local) {
+            std::snprintf(found,sizeof found,"%u / %s %.1f m",local?h.native+h.local:survey.count,loc::nearest[l],local?h.nearest:survey.nearest);
             natural=found;
         }
-        const char* values[Count]={c.refresh.info,natural,c.feedback,shore::mapInfo,heronPools.info,c.locator.info,state,spawns,fish,activity,feeding,
-            discovery.registered?"已注册":discovery.stopped?"暂不可用":"等待中",logs,
-            debugScale.owned?"10x":debugScale.enabled?"等待中":"1x"};
+        const auto& r=c.refresh;
+        const auto& stage=r.stopped?stdtext::stopped:r.phase==1?loc::states[7]:r.busy()?stdtext::respawn:stdtext::done;
+        char refresh[112],pop[112];
+        std::snprintf(refresh,sizeof refresh,"%u / %s",r.kings,stage[l]);
+        const std::string_view population=heronPools.info;
+        if(population.ends_with(" verified"))
+            std::snprintf(pop,sizeof pop,"%.*s / %s",int(population.size()-9),population.data(),loc::ready[l]);
+        else if(auto sep=population.find(" / ");sep!=population.npos && population.size()==sep+11)
+            std::snprintf(pop,sizeof pop,"%s%s",loc::failed[l],population.data()+sep);
+        else std::snprintf(pop,sizeof pop,"%s",population.starts_with("Waiting")?loc::wait[l]:loc::failed[l]);
+        const char* values[Count]={std::string_view(r.info)=="Idle"?loc::ready[l]:refresh,natural,feedback,map,pop,location,state,spawns,fish,activity,feeding,
+            guide,logs,debugScale.owned?"10x":debugScale.enabled?loc::wait[l]:"1x"};
         for(unsigned i=0;i<Count;++i)
-            if(owner->set_info_text(rows[i],values[i])!=VISE_OK) return false;
+            if(!setInfo(rows[i],values[i])) return false;
         return true;
     }
+
 };
 
 // Hold the module only during API calls. A late load or menu reload should
@@ -328,18 +429,28 @@ struct Module {
 };
 static Panel panel;
 static void poll(const Controller& c,bool command) {
-    static ULONGLONG next{};
+    static ULONGLONG next{},nextFontCheck{};
     auto wall=GetTickCount64();
     const bool navigation=dirty.exchange(false);
     if(!command && !navigation && wall<next) return;
     next=wall+1000;
     Module m;
     if(panel.owner!=m.api) panel.detach(m.api);
+    // VISE exposes no setter for list option strings. Rebuild this one page
+    // only while closed. Never cycle handles while the user navigates.
+    if(m.api && (!panel.owner || !m.api->is_menu_open())) {
+        bool changed=false;
+        if(!panel.owner || wall>=nextFontCheck) {
+            changed=gbwglyph::refresh(true);
+            nextFontCheck=wall+1000;
+        }
+        if(panel.owner && (changed || panel.language!=gbwglyph::language(gbwstd::current.load()))) panel.detach(m.api);
+    }
     bool fresh=!panel.owner;
     if(fresh && !panel.mount(m.api)) return;
     if(m.api->is_menu_open()) next=wall+200;
     else if(current.load()!=Home) current.store(Home);
-    else if(!fresh && !command && !navigation && panel.previous%128==Home) return;
+    else if(!fresh && !command && !navigation && panel.previous.section==Home) return;
     if(!panel.refresh(c)) panel.detach(m.api);
     else if(current.load()==Phone) signalPhone(true);
 }

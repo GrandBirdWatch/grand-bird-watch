@@ -588,10 +588,10 @@ class Installer(unittest.TestCase):
         previous = "Kingfisher: old spawn TLS slot 10 (Vodka)\n"
         current = "Kingfisher: current spawn TLS slot 10 (Vodka) pid=123\nKingfisher: VISE debug menu ready\n"
         current += "Kingfisher: plumage mask=FFF provider=serving\n"
-        current += "KingfisherBirdID: tile registered id=4 scanner=16\n"
+        current += "KingfisherBirdID: tile registered id=4 scanner=20\n"
         current += "GBWHome15: ready phone_screen_state+grid UiHomeScreenApp\n"
         current += "GBWPhone8: 4 rows attached to kingfisher_debug\nGBWPhone8: phone status received\n"
-        current += "KingfisherBirdID: menu linked kingfisher_debug scanner=16\n"
+        current += "KingfisherBirdID: menu linked kingfisher_debug scanner=20\n"
         registrations += "".join(f"[stream:registered_addon] C:/Runner/{n} (rawIdx=1 typeId=4 strIdx=9)\n"
                                  for n in k.LOD_FILES)
         rows = ["swapped the chunk table of " + k.STORE, "served the keys of " + k.STORE]
@@ -660,11 +660,13 @@ class Installer(unittest.TestCase):
         k.live_plumage([line for name, line in lines.items() if not name.endswith("_female")] + [good])
 
     def test_phone_registration_binding_and_scan_are_independent_of_asi(self):
-        tile = "kingfisherbirdid: tile registered id=52 scanner=16"
-        prior = tile.replace("scanner=16", "scanner=14")
-        calls5 = tile.replace("scanner=16", "scanner=5")
-        display4 = tile.replace("scanner=16", "scanner=4")
-        legacy = tile.replace("scanner=16", "scanner=3")
+        tile = "kingfisherbirdid: tile registered id=52 scanner=20"
+        prior = tile.replace("scanner=20", "scanner=19")
+        previous18 = tile.replace("scanner=20", "scanner=18")
+        previous16 = tile.replace("scanner=20", "scanner=16")
+        calls5 = tile.replace("scanner=20", "scanner=5")
+        display4 = tile.replace("scanner=20", "scanner=4")
+        legacy = tile.replace("scanner=20", "scanner=3")
         display = "kingfisherbirdid: display bound"
         scan = "kingfisherbirdid: scan ready via vise"
         result = "kingfisherbirdid: result bird=62 via vise"
@@ -673,12 +675,15 @@ class Installer(unittest.TestCase):
         self.assertEqual(k.live_phone([tile, display, scan, result]), (True, True, True))
         self.assertEqual(k.live_phone([tile, prior, calls5, display4, legacy, display, scan, result]), (True, True, True))
         self.assertEqual(k.live_phone([prior, display, scan, result, tile]), (False, False, False))
-        self.assertEqual(k.live_phone([tile, display, scan, result, "kingfisherbirdid: launch scanner=16",
+        self.assertEqual(k.live_phone([tile, display, scan, result, "kingfisherbirdid: launch scanner=20",
                                        "kingfisherbirdid: display closed reason=timeout"]), (False, False, False))
         self.assertEqual(k.live_phone([tile, "kingfisherbirdid: clipped display drawn", scan,
                                        "kingfisherbirdid: clipped result bird=62 via vise"]), (False, True, False))
-        self.assertEqual(k.live_phone([tile, prior, "kingfisherbirdid: unloaded scanner=14"]), (False, False, False))
-        for stale in ([], [prior], [calls5], [tile, "kingfisherbirdid: unloaded scanner=16"], [tile, "kingfisherbirdid: launch scanner=6", display, scan],
+        self.assertEqual(k.live_phone([tile, prior, "kingfisherbirdid: unloaded scanner=19"]), (False, False, False))
+        self.assertEqual(k.live_phone([tile, previous18, "kingfisherbirdid: unloaded scanner=18"]), (False, False, False))
+        self.assertEqual(k.live_phone([tile, previous16, "kingfisherbirdid: unloaded scanner=16"]), (False, False, False))
+        for stale in ([], [prior], [calls5], [tile, "kingfisherbirdid: unloaded scanner=20"], [tile, "kingfisherbirdid: launch scanner=6", display, scan],
+                      [tile, "kingfisherbirdid: launch scanner=19", display, scan],
                       [tile, prior.replace("52", "53")], [tile.split(" scanner")[0]], [tile, "kingfisherbirdid: tile lost"],
                       [tile, "kingfisherbirdid: unloaded"], [tile, "reloaded plugin 'vise-luau.asi'"]):
             with self.assertRaisesRegex(ValueError, "Bird ID"):
@@ -690,7 +695,7 @@ class Installer(unittest.TestCase):
         del before[k.PHONE_MENU]
         (self.runner / k.RECEIPT).write_bytes(k.encode(before))
         (self.runner / k.PHONE_MENU).unlink()
-        (self.pkg / k.PHONE).write_bytes(b"scanner=16")
+        (self.pkg / k.PHONE).write_bytes(b"scanner=20")
         self.seal()
         config = self.runner / "vise.ini"
         config.write_text("[vise]\nenable_plugin_watch=false\n")
@@ -722,6 +727,20 @@ class Installer(unittest.TestCase):
             self.call("hot")
         after = k.verified(self.runner, k.RECEIPT)
         self.assertEqual({n for n in after if after[n] != before.get(n)}, {k.PHONE_HOME})
+
+    def test_add_only_supplemental_glyphs_before_app(self):
+        self.call("install", grid=True)
+        before = k.verified(self.runner, k.RECEIPT)
+        del before[k.GLYPHS]
+        (self.runner / k.RECEIPT).write_bytes(k.encode(before))
+        with self.assertRaisesRegex(ValueError, "occupied"):
+            self.call("hot")
+        (self.runner / k.GLYPHS).unlink()
+        with patch.object(k, "offline", side_effect=AssertionError):
+            self.call("hot")
+            self.call("hot")
+        after = k.verified(self.runner, k.RECEIPT)
+        self.assertEqual({n for n in after if after[n] != before.get(n)}, {k.GLYPHS})
 
     def test_phone_upgrade_requires_owned_paths_but_no_plugin_change(self):
         for grid in (False, True):

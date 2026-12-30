@@ -12,18 +12,18 @@ local function cycle(chinese, legacy, store)
     local portrait,style,preview
     g.map={
         sprite_add=function(name,opts)
-            assert(not portrait and name=="gbw_blackbird_16" and opts.image=="KingfisherGrid/blackbird.jpg" and opts.shape=="circle")
+            assert(not portrait and name=="gbw_blackbird_20" and opts.image=="KingfisherGrid/blackbird.jpg" and opts.shape=="circle")
             portrait=0x7BAD0101
             return portrait
         end,
         style_add=function(name,opts)
             assert(portrait and opts.sprite==portrait and opts.parent==0x3010C163)
-            if name=="gbw_bird_last_call_16" then
+            if name=="gbw_bird_last_call_20" then
                 assert(not preview and opts.size==0.65)
                 preview=0x7BAD0103
                 return preview
             end
-            assert(not style and name=="gbw_bird_contact_16" and opts.size==1.2)
+            assert(not style and name=="gbw_bird_contact_20" and opts.size==1.2)
             style=0x7BAD0102
             return style
         end,
@@ -54,6 +54,10 @@ local function cycle(chinese, legacy, store)
         sync = function(data) published = data return true end,
         poll_cmd = function() return mailbox end,
     }
+    local locale = {hash=if chinese then 0x137FA7AC else 0x08659ED8, guide={}, reads={}, labels={},
+        title=if chinese then "听声辨鸟" else "Bird ID"}
+    local stock = {[0x30E1321B]=if chinese then "返回" else "Back", [0x34B5C157]=if chinese then "取消" else "Cancel",
+                   [0x249059B1]=if chinese then "详情" else "Details", [0x0C26ABE4]=if chinese then "停止追踪" else "Stop tracking"}
     local keys, prompts, serial, failPrompt = {}, {}, 0, false
     function g.text_key(s)
         serial += 1
@@ -111,6 +115,7 @@ local function cycle(chinese, legacy, store)
     }
     local loads = 0
     function g.picture_load(path, name)
+        if string.find(path,"gbw_glyphs_18",1,true) then return false,"glyph page unavailable" end
         if failIcon and string.find(path, "blackbird") then return false, "busy" end
         if registered[path] then
             -- A loaded Grid file cannot be loaded again under another name.
@@ -133,7 +138,8 @@ local function cycle(chinese, legacy, store)
     end
     function p.app_add(name, title, icon)
         assert(name == "gbw_birdid" and icon == "0x217de04c046c6392")
-        assert(title == (if chinese then "听声辨鸟" else "Bird ID"))
+        assert(title == locale.title, title .. " expected " .. locale.title)
+        locale.added = title
         tile = tile or 45 + generation -- VISE uses one id per name
         return tile
     end
@@ -273,7 +279,7 @@ local function cycle(chinese, legacy, store)
             prompts[a].standard = true
         elseif k == "0x62CFE87AB90C8339" then
             if failPrompt then error("label service down") end
-            assert(keys[b%2^32] and sig=="i32,i32->")
+            assert((stock[b%2^32] or keys[b%2^32]) and sig=="i32,i32->")
             prompts[a].key = b%2^32
         elseif k == "0x5DD527460855D969" then
             local row = prompts[a]
@@ -351,9 +357,14 @@ local function cycle(chinese, legacy, store)
         elseif k == "0xA7D6A859FDAD2D4A" then return 0,0,math.pi/2
         elseif k == "0x18AFB44582A4E077" then return entities[a].flag == "dead"
         elseif k == "0x8056C6514B649B62" then return entities[a].flag == "dying"
+        elseif k == "0x397CA033246E825A" then
+            assert(sig=="->u32")
+            return locale.hash
         elseif k == "VISE::_GET_TEXT_LABEL" then
-            if a ~= 0x8B81E831 then return 0 end
-            local s = if chinese then "麻雀" else "Sparrow"
+            locale.reads[a]=(locale.reads[a] or 0)+1
+            local s = locale.guide[a] or locale.labels[a] or stock[a]
+            if not s and a==0x8B81E831 and not store then s = if chinese then "麻雀" else "House Sparrow" end
+            if not s then return 0 end
             buffer.writestring(b, 0, s)
             return #s
         elseif k == "0x6471F11FF69D8A77" then return 1
@@ -466,8 +477,8 @@ local function cycle(chinese, legacy, store)
             sendVoices()
             v.tick(seconds or .1)
             largest = math.max(largest,frameReads)
-            -- A still-resident v14 keeps a 32-slot idle pre-roll of its own.
-            -- Count each VM independently so it cannot mask a v16 overrun.
+            -- A still-resident v16 keeps a 32-slot idle pre-roll of its own.
+            -- Count each VM independently so it cannot mask a v18 overrun.
             for _,run in ipairs(resident) do
                 frameReads=0
                 run(seconds or .1)
@@ -512,12 +523,19 @@ local function cycle(chinese, legacy, store)
             wanted[0xFBD7B3E6]=if chinese then "清空列表" else "Clear list"
         end
         if tracking then
-            wanted[if detail then 0x43DBF61F else 0xD596CFB0] = if tracking=="track" then (if chinese then "持续追踪" else "Track bird")
-                elseif tracking=="switch" then (if chinese then "切换追踪" else "Switch target")
-                else (if chinese then "停止追踪" else "Stop tracking")
+            local modes = if chinese then {
+                pin="静态追踪 · 鸣叫点",switchPin="切换静态追踪",unpin="停止静态追踪",
+                track="动态追踪 · 实时位置",switch="切换动态追踪",stop="停止动态追踪",
+            } else {
+                pin="Track last call (fixed)",switchPin="Switch to fixed point",unpin="Stop fixed tracking",
+                track="Track bird (live)",switch="Switch live target",stop="Stop live tracking",
+            }
+            wanted[0xD596CFB0] = assert(modes[tracking])
         end
         for _,row in pairs(prompts) do
-            assert(row.finished and wanted[row.action] and wanted[row.action]==keys[row.key],"wrong HUD prompt")
+            local value=stock[row.key] or keys[row.key]
+            assert(row.finished and wanted[row.action] and wanted[row.action]==value,
+                "wrong HUD prompt: "..tostring(value)..", expected "..tostring(wanted[row.action]))
             assert(row.retain,"masked control would hide this native prompt")
             if row.action==0xFBD7B3E6 then assert(row.priority==4,"desktop option has no app override") end
             wanted[row.action] = nil
@@ -582,9 +600,13 @@ local function cycle(chinese, legacy, store)
             writes+=1
             return true
         end
-        function g.text_set(k,s) assert(k==8) caption=s return true end
+        function g.text_set(k,s)
+            assert(#s > 0 and #s < 256)
+            if k==8 then caption=s else locale.guide[k]=s end
+            return true
+        end
         function g.text_clear(k) assert(k==8) caption=nil return true end
-        local attached
+        local attached,delayRemoval,blipStyle
         local function updateEntity()
             local bird=entities[attached]
             if bird then point={124+bird.x,-500+bird.y,10+bird.z} end
@@ -594,7 +616,7 @@ local function cycle(chinese, legacy, store)
                 assert(not point and sig=="u32,h,u32,i32,v3,b->i32" and style and a==style and entities[b])
                 assert(c==0xEA2BE367 and d==0 and e==0 and f==0 and h==0 and i==true)
                 marker+=1
-                attached=b
+                attached,blipStyle=b,a
                 updateEntity()
                 return marker
             elseif k=="MAP::GET_BLIP_FROM_ENTITY" then
@@ -602,7 +624,7 @@ local function cycle(chinese, legacy, store)
             elseif k=="MAP::BLIP_ADD_FOR_COORDS" then
                 assert(not point and sig=="u32,v3->i32" and a and (a==preview or a==style))
                 marker+=1
-                point={b,c,d}
+                point,blipStyle={b,c,d},a
                 return marker
             elseif k=="MAP::GET_BLIP_COORDS" then
                 if attached then updateEntity() end
@@ -615,7 +637,8 @@ local function cycle(chinese, legacy, store)
                 return true
             elseif k=="MAP::REMOVE_BLIP" then
                 assert(buffer.readi32(a,0)==marker and sig=="buf->")
-                point,attached=nil,nil
+                if delayRemoval then delayRemoval=false return end
+                point,attached,blipStyle=nil,nil,nil
                 buffer.writei32(a,0,0)
             elseif k=="MAP::_BLIP_SET_TEXT_BY_HASH" then assert(a==marker and b==8)
             elseif k=="MAP::_BLIP_OVERRIDE_COLOUR" then assert(a==marker and b and c==8) return true
@@ -639,7 +662,194 @@ local function cycle(chinese, legacy, store)
         local a=add(roster[62][3][1],40,0,0)
         local b=add(roster[62][3][1],0,60,0)
         launch=true
-        if store.candidates then
+        if store.locales then
+            local L, name, text = v.observedLocale()
+            local hashes={0x08659ED8,0xAA176149,0x64CB58DA,0x16E0B732,0xC15B10C4,0xBCC4F740,
+                0x0FFE1DB5,0xCF079985,0x05EB1317,0xC74B7D3D,0x8CC421EB,0xA39448F0,0x137FA7AC}
+            local titles={"Bird ID","Chant d’oiseau","Vogelstimmen","Canti di uccelli","Cantos de aves",
+                "Cantos de aves","Głosy ptaków","Голоса птиц","새소리 도감","聽聲辨鳥","鳥の声","Cantos de aves","听声辨鸟"}
+            local function checkLabels(ask,detail,mode)
+                local triangle=L.word(mode or "stop")
+                local expected = if ask then {[0x308588E6]=0x34B5C157,[0x43DBF61F]=L.word("confirm")}
+                    elseif detail then {[0x308588E6]=0x30E1321B,[0x43DBF61F]=L.word("list"),[0xD596CFB0]=triangle}
+                    else {[0x308588E6]=0x30E1321B,[0x43DBF61F]=0x249059B1,[0xD596CFB0]=triangle,[0xFBD7B3E6]=L.word("clear")}
+                for _,row in pairs(prompts) do
+                    local wanted=expected[row.action]
+                    assert(wanted and (wanted==row.key or wanted==keys[row.key]),"wrong locale on prompt")
+                    expected[row.action]=nil
+                end
+                assert(not next(expected))
+            end
+            entities[a].flag="call"
+            tick(12)
+            entities[a].flag=nil
+            for i=1,13 do
+                locale.hash,locale.title=hashes[i],titles[i]
+                tick(14)
+                assert(L.lang==i)
+                local distinct={}
+                for _,key in ipairs({"pin","track","switchPin","switch","unpin","stop"}) do
+                    local row=L.trackingPrompts[key]
+                    assert(#row==13 and #row[i]>0 and #row[i]<256 and not distinct[row[i]],key)
+                    distinct[row[i]]=true
+                end
+                checkLabels(false,false,"pin")
+                tick(1,"extra") tick(3)
+                checkLabels(false,false,"unpin")
+                assert(not attached and blipStyle==style and string.find(caption,L.word("last"),1,true))
+                tick(1,"extra") tick(3)
+                assert(not point and not caption)
+            end
+            tick(12)
+            entities[a].flag="call"
+            tick(10)
+            entities[a].flag=nil
+            tick(1,"extra") tick(6)
+            local first=recorded(1)
+            local prior,old,writeCount=store.gbw_calls_v1,tile,writes
+            assert(v.observedLock()==first and attached==a)
+            local function change(i,ask)
+                locale.hash,locale.title=hashes[i],titles[i]
+                local native = if i==2 then "Nom ASCII" elseif i==8 then string.rep("Я",35).."!" else "native "..i
+                locale.labels[0x8B81E831]=native
+                locale.labels[0xA986D6EC]="Canada "..i
+                tick(14)
+                assert(L.lang==i and locale.added==titles[i] and owner==old and tile==old,tostring(i).." title")
+                assert(name(28)==native and name(65)=="Canada "..i,"lost game label")
+                assert(name(62)==L.birds[i][2] and locale.guide[0xD05A4137]==name(62))
+                assert(name(75)==L.birds[i][15] and #locale.guide[0x25CBD71C]>80)
+                assert(v.observedLock()==first and attached==a and recorded(1)==first)
+                assert(writes==writeCount and store.gbw_calls_v1==prior)
+                assert(string.find(caption,L.word("tracking"),1,true) and string.find(caption,name(62),1,true))
+                if draw.need_text then
+                    assert(table.find(labels,titles[i]),"title absent "..tostring(i).." "..table.concat(labels,"|"))
+                    assert(table.find(labels,if ask then L.word("clearAsk") else name(62)),table.concat(labels,"|"))
+                end
+                checkLabels(ask)
+                if not ask then
+                    tick(1,"accept") tick(3)
+                    checkLabels(false,true)
+                    tick(1,"accept") tick(3)
+                    checkLabels(false)
+                    assert(v.observedLock()==first and attached==a)
+                end
+                for key,row in pairs(L.ui) do
+                    assert(#row==13 and row[i]~="" and #row[i] < 256,key)
+                    if string.find(row[1],"%s",1,true) then
+                        assert(string.find(text(key,42),"42",1,true),key)
+                    end
+                end
+                assert(#L.compass==8)
+            end
+            for i=1,13 do change(i,false) end
+            -- A late label from a previous Grid instance must not win.
+            locale.guide[0xD05A4137]="old language"
+            locale.hash=0
+            tick(10)
+            assert(L.lang==13 and locale.guide[0xD05A4137]==L.birds[13][2])
+            assert(name(1)==roster[1][1])
+            locale.labels[0x73FC7C74]="new\226\128\139 name"
+            tick(9)
+            assert(name(1)=="new name")
+            tick(1,"alt") tick(4)
+            for i=12,1,-1 do change(i,true) end
+            tick(1,"back") tick(4)
+            checkLabels(false)
+            assert(v.observedLock()==first and recorded(1)==first)
+            front=false tick(4)
+            for _,f in ipairs(cleanup) do f() end
+            assert(not next(keys) and not next(prompts) and not point)
+            print("PASS native language, 13 locales, six distinct tracking prompts each, stock HUD keys, late text, tile, pin and live lock")
+            return
+        elseif store.fixed then
+            tick(6)
+            entities[a].x,slot=20,1
+            entities[a].flag,entities[b].flag="call","call"
+            tick(15)
+            entities[a].flag,entities[b].flag=nil,nil
+            tick(12)
+            local first,list=recorded(2)
+            local second=list[2]
+            assert(first.handle==a and first.calls==1 and second.calls==1 and writes==1)
+            -- Reproduce the v19 leak after browsing, before any pin.
+            tick(1,"down") tick(3)
+            tick(1,"up") tick(3)
+            checkPoint(144,-500)
+            assert(highlighted==a and not v.observedLock())
+            tick(1,"back") tick(4)
+            assert(not point and not caption and not highlighted and not attached and owner==0,
+                "preview survived return to desktop")
+            launch=true
+            tick(8)
+            assert(point and highlighted==a)
+            missing=true
+            tick(1)
+            assert(not point and not highlighted)
+            missing=false
+            tick(8)
+            assert(point and highlighted==a)
+            ringing=true
+            tick(1)
+            assert(not point and not caption and not highlighted and owner==0)
+            ringing,launch=false,true
+            tick(9)
+            nativeHints(2,false,"pin")
+            tick(1,"extra") tick(4)
+            assert(v.observedLock()==first and blipStyle==style and not attached)
+            tick(1,"down") tick(4)
+            nativeHints(2,false,"switchPin")
+            checkPoint(144,-500)
+            tick(1,"accept") tick(3)
+            nativeHints(2,true,"switchPin")
+            tick(1,{padEdge=action.extra}) tick(4)
+            nativeHints(2,true,"unpin")
+            checkPoint(124,-440)
+            assert(v.observedLock()==second and not attached and blipStyle==style and not highlighted)
+            tick(1,"back") tick(3)
+            tick(1,"back") tick(5)
+            front=false
+            entities[b].y=400
+            py=-740
+            handsOff(12,nil,"silent bird moved, fixed point exactly 300 m")
+            checkPoint(124,-440)
+            assert(v.observedLock()==second and not attached)
+            py=-740.001
+            handsOff(6,nil,"past fixed 300 m")
+            assert(not point and not caption and not highlighted and not v.observedLock())
+            py=-500
+            front,launch=true,true
+            tick(9)
+            assert(recorded(2)==first and not point and writes==1)
+            local initial=voiceTick
+            tick(1,"extra") tick(4)
+            checkPoint(144,-500)
+            voiceTick=initial+120000
+            entities[a].x,entities[a].flag=50,"call"
+            tick(12)
+            entities[a].flag=nil
+            assert(first.calls==2 and writes==2 and not attached and v.observedLock()==first)
+            checkPoint(174,-500)
+            nativeHints(2,false,"unpin")
+            voiceTick=initial+179999
+            tick(4)
+            assert(v.observedLock()==first and not attached)
+            voiceTick+=1
+            tick(5)
+            assert(not point and not caption and not highlighted and not v.observedLock())
+            nativeHints(2,false,"track")
+            tick(1,"extra") tick(5)
+            assert(attached==a)
+            tick(1,"down") tick(3)
+            nativeHints(2,false,"switchPin")
+            tick(1,"extra") tick(4)
+            assert(v.observedLock()==second and blipStyle==style and not attached)
+            checkPoint(124,-440)
+            tick(1,"up") tick(3)
+            nativeHints(2,false,"switch")
+            tick(1,"extra") tick(4)
+            assert(v.observedLock()==first and attached==a and writes==2)
+            print("PASS preview cleanup on Back, missing handset and call, pin, switch, fixed 300 m, 180 s, new call, live switch",chinese,legacy)
+        elseif store.candidates then
             tick(8)
             noDiagnostics() nativeHints(0)
             toggle("nearby",true) tick(8)
@@ -681,10 +891,15 @@ local function cycle(chinese, legacy, store)
             checkPoint(124,-488)
             tick(9,"accept") tick(3)
             nativeHints(2,true,"stop")
-            tick(1,{padEdge=action.accept}) tick(6)
+            tick(1,"accept") tick(3)
+            nativeHints(2,false,"stop")
+            assert(v.observedLock().handle==b and attached==b,"Accept in detail stopped tracking")
+            tick(1,"accept") tick(3)
+            nativeHints(2,true,"stop")
+            tick(1,{padEdge=action.extra}) tick(6)
             assert(not v.observedLock() and not attached and not point and not caption)
             nativeHints(2,true,"track")
-            tick(1,"accept") tick(4)
+            tick(1,"extra") tick(4)
             nativeHints(2,true,"stop")
             assert(attached==b)
             tick(1,"back") tick(4)
@@ -736,12 +951,12 @@ local function cycle(chinese, legacy, store)
             assert(not v.observedLock() and not point and not caption and writes==0 and not store.gbw_calls_v1)
             recorded(0)
             -- Tracking a silent candidate must never make one genuine call
-            -- sufficient for normal tracking or change the saved location.
+            -- sufficient for live tracking or change the saved location.
             entities[b].flag="call"
             tick(12)
             entities[b].flag=nil
             assert(recorded(1).calls==1 and writes==1)
-            nativeHints(1)
+            nativeHints(1,false,"pin")
             toggle("nearby",true) tick(5)
             tick(1,"extra") tick(5)
             assert(attached==b)
@@ -754,7 +969,9 @@ local function cycle(chinese, legacy, store)
             assert(not v.observedLock() and not point and not caption)
             front,launch=true,true
             tick(9)
-            nativeHints(1)
+            nativeHints(1,false,"pin")
+            assert(not point and not caption and not highlighted,"disabling candidate tracking restored an old preview")
+            tick(1,"down") tick(4)
             checkPoint(124,-478)
             assert(not attached and recorded(1).calls==1 and writes==1)
             -- A normal two-call lock survives a diagnostic visit. Switching
@@ -782,31 +999,33 @@ local function cycle(chinese, legacy, store)
             assert(not v.observedLock() and not point and not caption and writes==2)
             print("PASS silent candidates, native list/detail tracking, exact sibling switch, reopen, stop, limits, no false calls",chinese,legacy)
         elseif store.tracking then
-            -- Both callers share a species. Starting with one call each may
-            -- show a static preview, but must not offer a tracking control.
+            -- Both callers share a species. One call permits a fixed pin.
             tick(6)
             entities[a].flag,entities[b].flag="call","call"
             tick(18)
             local first,list=recorded(2)
             local second=list[2]
             assert(first.handle==a and second.handle==b and first.calls==1 and second.calls==1)
-            nativeHints(2)
+            nativeHints(2,false,"pin")
             has("1 / 2 声","1 / 2 calls")
             entities[a].flag,entities[b].flag=nil,nil
             entities[a].x=41
             tick(12,"extra")
             checkPoint(164,-500)
-            assert(blocked[action.extra]==frame and v.observedLock()==nil)
-            -- Holding the button through the second call is not a new tap.
+            assert(blocked[action.extra]==frame and v.observedLock()==first and not attached and blipStyle==style)
+            -- Holding through a second onset updates only the pinned point.
             entities[a].flag="ambient"
             tick(8,"extra")
             entities[a].flag=nil
-            assert(first.calls==2 and second.calls==1 and not v.observedLock())
-            nativeHints(2,false,"track")
+            assert(first.calls==2 and second.calls==1 and v.observedLock()==first)
+            nativeHints(2,false,"unpin")
             entities[a].x=48
             tick(10)
             checkPoint(165,-500)
-            assert(not attached and string.find(caption,if chinese and draw.need_text then "最后鸣叫" else "Last call",1,true))
+            assert(not attached and string.find(caption,if chinese then "最后鸣叫" else "Last call",1,true))
+            tick(1,"extra") tick(4)
+            assert(not v.observedLock() and not point and not highlighted and not caption)
+            nativeHints(2,false,"track")
             has("可追踪","Ready to track")
             -- Entering detail and holding the opener never starts a lock.
             tick(8,"accept")
@@ -814,19 +1033,41 @@ local function cycle(chinese, legacy, store)
             assert(not v.observedLock() and not attached)
             tick(2)
             tick(1,{hudAction=0x43DBF61F})
-            tick(8,"accept")
+            assert(not v.observedLock(),"a stale Accept prompt started tracking in detail")
+            tick(1,{hudAction=0xD596CFB0})
+            tick(8,"extra")
             nativeHints(2,true,"stop")
             assert(v.observedLock()==first and attached==a)
-            assert(string.find(caption,if chinese and draw.need_text then "追踪中" else "Tracking",1,true))
+            assert(string.find(caption,if chinese then "追踪中" else "Tracking",1,true))
+            local stoppedMarker=marker
+            delayRemoval=true -- the first native removal leaves our id alive
             tick(2)
-            tick(1,{padEdge=action.accept})
+            tick(1,{padEdge=action.extra})
             tick(4)
             nativeHints(2,true,"track")
-            assert(not v.observedLock() and not attached)
-            checkPoint(165,-500)
+            local function noGuidance()
+                assert(not point and not attached and not caption and not highlighted and not v.observedLock()
+                    and marker==stoppedMarker,"Stop recreated the last call or left a live marker")
+            end
+            assert(delayRemoval==false)
+            noGuidance()
             tick(1,"back") tick(3)
             nativeHints(2,false,"track")
             local saves=writes
+            noGuidance()
+            tick(1,"back") tick(4)
+            front=false
+            handsOff(12,nil,"stopped on foot")
+            noGuidance()
+            front,launch=true,true
+            tick(10)
+            assert(recorded(2)==first and first.wx==165 and writes==saves)
+            noGuidance()
+            tick(1,"down") tick(4)
+            checkPoint(124,-440)
+            tick(1,"up") tick(4)
+            checkPoint(165,-500)
+            assert(not attached and not v.observedLock() and writes==saves)
             tick(5,{pad="Y",key="F"}) tick(3)
             assert(not v.observedLock(),"bare pad or keyboard bypassed native input")
             tick(9,"extra")
@@ -844,7 +1085,7 @@ local function cycle(chinese, legacy, store)
             has("实时方向","Live direction")
             tick(1,"back") tick(3)
             tick(1,"down") tick(5)
-            nativeHints(2)
+            nativeHints(2,false,"switchPin")
             assert(recorded(2)==second and v.observedLock()==first)
             checkPoint(204,-500)
             entities[b].flag="call"
@@ -858,7 +1099,12 @@ local function cycle(chinese, legacy, store)
             assert(v.observedLock()==first and recorded(2)==first,"simultaneous navigation stole the lock")
             tick(1,"down") tick(3)
             nativeHints(2,false,"switch")
-            tick(1,"extra") tick(5)
+            tick(1,"accept") tick(3)
+            nativeHints(2,true,"switch")
+            tick(1,{padEdge=0x7C0162C0}) tick(5)
+            nativeHints(2,true,"stop")
+            tick(1,"back") tick(3)
+            nativeHints(2,false,"stop")
             assert(v.observedLock()==second and not highlighted)
             checkPoint(124,-440)
             -- The lock survives menu changes, calls, leaving the search
@@ -885,11 +1131,12 @@ local function cycle(chinese, legacy, store)
             front,launch=true,true
             tick(7,"extra")
             assert(v.observedLock()==second and recorded(2)==second)
+            stoppedMarker=marker
             nativeHints(2,false,"stop")
             tick(2)
             tick(1,"extra") tick(6)
-            checkPoint(124,-440)
-            assert(not v.observedLock() and writes==saves)
+            noGuidance()
+            assert(recorded(2)==second and second.wy==-440 and writes==saves)
             nativeHints(2,false,"track")
             tick(1,"extra") tick(4)
             checkPoint(124,-255)
@@ -903,7 +1150,7 @@ local function cycle(chinese, legacy, store)
             front,launch=true,true
             tick(10)
             assert(recorded(2)==second)
-            nativeHints(2)
+            nativeHints(2,false,"pin")
             tick(1,"down") tick(6)
             nativeHints(2,false,"track")
             tick(1,"extra") tick(4)
@@ -912,9 +1159,9 @@ local function cycle(chinese, legacy, store)
             tick(6)
             assert(not v.observedLock())
             checkPoint(165,-500)
-            nativeHints(2)
+            nativeHints(2,false,"pin")
             assert(not attached and first.wx==165 and second.wy==-440)
-            print("PASS track only after two separate calls, hold, switch, live/last position, 32s outside radius, arrival, Focus, death and reuse",chinese,legacy)
+            print("PASS native triangle in both views, two calls, hold, switch, stop, deferred removal, reopen, resume, 32s outside radius, arrival, Focus, death and reuse",chinese,legacy)
         elseif store.clear then
             local guard=false
             function p.select_watch(hash,on)
@@ -929,7 +1176,7 @@ local function cycle(chinese, legacy, store)
                 local wanted={[0x308588E6]=if chinese then "取消" else "Cancel",
                     [0x43DBF61F]=if chinese then "确认清空" else "Clear list"}
                 for _,row in pairs(prompts) do
-                    assert(row.finished and wanted[row.action]==keys[row.key])
+                    assert(row.finished and wanted[row.action]==(stock[row.key] or keys[row.key]))
                     wanted[row.action]=nil
                 end
                 assert(not next(wanted) and blocked[action.alt]==frame)
@@ -954,7 +1201,7 @@ local function cycle(chinese, legacy, store)
                     tick(1)
                 end
             end
-            nativeHints(1)
+            nativeHints(1,false,"pin")
             entities[a].flag="call"
             tick(10)
             tick(1,"extra") tick(3)
@@ -989,10 +1236,14 @@ local function cycle(chinese, legacy, store)
             entities[a].flag="call"
             tick(10)
             assert(recorded(1).calls==1 and not v.observedLock())
-            nativeHints(1)
+            nativeHints(1,false,"pin")
+            assert(not point and not caption and not highlighted,"new call undid Clear")
+            tick(1,"down") tick(4)
+            checkPoint(164,-500)
+            assert(not attached and not v.observedLock())
             ringing=true
             tick(1)
-            assert(not guard and owner==0)
+            assert(not guard and owner==0 and not point and not caption and not highlighted)
             print("PASS owned phone masks 24 mappings, catches queued home launches, releases on Back and call")
             print("PASS native clear, held opener, cancel, stop tracking, reopen during same call, fresh onset",chinese,legacy)
         elseif store.scroll then
@@ -1028,6 +1279,31 @@ local function cycle(chinese, legacy, store)
             tick(1,"down") tick(1)
             assert(recorded(22).index==1)
             print("PASS 20 saved calls, 21st in detail, 22nd while scrolling, no eviction, native wrap",chinese,legacy)
+            entities[b].flag=nil
+            tick(14)
+            entities[b].flag="call"
+            tick(12)
+            entities[b].flag=nil
+            nativeHints(22,false,"track")
+            tick(1,"extra") tick(5)
+            assert(attached==b)
+            tick(1,"extra") tick(5)
+            local afterStop=marker
+            assert(not point and not attached and not highlighted and not v.observedLock())
+            -- Replay a burst like the live log. Off-screen arrivals may
+            -- move the selection but must never put a blip back on the map.
+            for n=1,4 do
+                local h=add(roster[62][3][1],20+n*8,0,0)
+                entities[h].flag="call"
+                tick(11)
+                entities[h].flag=nil
+            end
+            tick(24)
+            assert(recorded(26).handle~=b,"the burst did not trigger automatic scrolling")
+            assert(not point and not caption and not highlighted and marker==afterStop,"new calls restored a stopped marker")
+            tick(1,"down") tick(4)
+            assert(point and caption and not attached and not v.observedLock())
+            print("PASS stop survives new calls and automatic scrolling until deliberate navigation",chinese,legacy)
         elseif store.limits then
             entities[a].flag="call"
             tick(14)
@@ -1067,7 +1343,7 @@ local function cycle(chinese, legacy, store)
             slot=0
             entities[a].x,entities[b].y=2,2
             tick(12)
-            nativeHints(2)
+            nativeHints(2,false,"pin")
             has("已保存","Saved")
             local choice,all=recorded(2)
             for _,r in ipairs(all) do assert(r.archived and r.handle==nil and not r.live) end
@@ -1076,12 +1352,29 @@ local function cycle(chinese, legacy, store)
             local other=recorded(2)
             assert(other~=choice and not highlighted and writes==0)
             checkPoint(other.wx,other.wy)
-            px,py=other.wx,other.wy
-            tick(1,"back") tick(50)
-            assert(not point and not caption and owner==0)
+            tick(1,"accept") tick(3)
+            nativeHints(2,true,"pin")
+            tick(1,{padEdge=action.extra}) tick(3)
+            nativeHints(2,true,"unpin")
+            has("最后鸣叫","Last call")
+            tick(1,"back") tick(3)
+            tick(1,"back") tick(5)
+            front=false
+            handsOff(15,nil,"saved point on foot")
+            assert(v.observedLock()==other and not attached and blipStyle==style and not highlighted and writes==0)
+            checkPoint(other.wx,other.wy)
+            px,py,pz=other.wx,other.wy,other.wz-40
+            tick(21)
+            assert(v.observedLock()==other and not highlighted)
+            tick(15)
+            assert(not point and not caption and not v.observedLock() and owner==0)
+            front=true
             launch=true
             tick(8)
             choice=recorded(2)
+            assert(not point and not highlighted)
+            tick(1,"down") tick(2)
+            tick(1,"up") tick(2)
             checkPoint(choice.wx,choice.wy)
             assert(not highlighted)
         else
@@ -1090,13 +1383,30 @@ local function cycle(chinese, legacy, store)
             entities[a].flag,entities[b].flag="call","call"
             tick(18)
             checkPoint(164,-500)
-            nativeHints(2)
+            nativeHints(2,false,"pin")
             assert(writes==1 and owner==tile)
             entities[a].flag,entities[b].flag=nil,nil
             tick(15)
             tick(1,"down") tick(9)
             checkPoint(124,-440)
             assert(recorded(2).handle==b and marker==91)
+            py,slot=-470,1
+            tick(4)
+            assert(highlighted==b and blipStyle==preview and not v.observedLock())
+            tick(1,"back")
+            assert(not point and not caption and not highlighted,"Back leaked cursor guidance onto the desktop")
+            tick(4)
+            front=false
+            handsOff(12,nil,"browsing without a pin")
+            assert(not point and not caption and not highlighted)
+            front,launch=true,true
+            tick(9)
+            if recorded(2).handle~=b then tick(1,"down") tick(3) end
+            nativeHints(2,false,"pin")
+            tick(1,{hudAction=0xD596CFB0}) tick(5)
+            nativeHints(2,false,"unpin")
+            assert(v.observedLock()==recorded(2) and blipStyle==style and not attached)
+            py=-500
             tick(1,"back") tick(5)
             front=false
             slot=1
@@ -1130,8 +1440,15 @@ local function cycle(chinese, legacy, store)
             tick(311)
             front,launch=true,true
             tick(10)
-            recorded(2)
+            assert(recorded(2)==v.observedLock())
+            nativeHints(2,false,"unpin")
+            checkPoint(124,-445)
+            assert(not attached and blipStyle==style)
+            tick(1,"extra") tick(4)
+            assert(not point and not caption and not highlighted and not v.observedLock())
             nativeHints(2,false,"track")
+            tick(1,"down") tick(3)
+            tick(1,"up") tick(3)
             checkPoint(124,-445)
             toggle("nearby",true) tick(8)
             assert(not point and not caption and not highlighted)
@@ -1200,7 +1517,7 @@ local function cycle(chinese, legacy, store)
         end
         alloc,targets[2],stale = nil,7,nil
         made,drops,scans,suppressed = 0,0,0,0
-        print("PASS resident handoff, no overlapping surfaces", if #resident == 1 then "v14" elseif useV5 then "v5" elseif #resident==5 and not (chinese and legacy) then "v7" else "v6", if legacy then "interrupted" else "resumed")
+        print("PASS resident handoff, no overlapping surfaces", if #resident == 1 then singlePeerVersion elseif useV5 then "v5" elseif #resident==5 and not (chinese and legacy) then "v7" else "v6", if legacy then "interrupted" else "resumed")
     else
         make_app(v, library(v,input))
         -- Another app is already open. It must never be acquired or blocked.
@@ -1473,7 +1790,7 @@ local function cycle(chinese, legacy, store)
         print("PASS 62 birds, short offset bill cycles, quiet head motion and idle capture")
     end
     if borrowed then
-        assert(voiceListener and string.find(table.concat(log),"scanner=16 GBW voice source=true",1,true))
+        assert(voiceListener and string.find(table.concat(log),"scanner=20 GBW voice source=true",1,true))
         gbwTest={b=string.rep("\0",16)}
         tick(6) has("乌鸫","Chinese Blackbird") has("4 米","4 m")
         local manual=recorded(1)
@@ -1631,7 +1948,10 @@ local function cycle(chinese, legacy, store)
                 seen[spec.hash]=true
                 local label=index.." / "..n
                 has(label,label)
-                has(roster[spec.id][1],roster[spec.id][2])
+                if spec.id>60 then
+                    local l = v.observedLocale()
+                    has(l.birds[13][spec.id-60],if chinese and not draw.need_text then roster[spec.id][2] else l.birds[1][spec.id-60])
+                else has(roster[spec.id][1],roster[spec.id][2]) end
                 assert(table.find(labels,if chinese and draw.need_text then "北  /  "..spec.id.." 米" else "N  /  "..spec.id.." m"))
                 tick(1,"accept")
                 if spec.id<=64 then
@@ -2063,6 +2383,9 @@ cycle(false, false)
 cycle(true, false)
 cycle(true, true)
 if not make_peer0 then
+    cycle(false,false,{fixed=true})
+    cycle(true,true,{fixed=true})
+    cycle(false,false,{locales=true})
     local saved={}
     for i=1,20 do saved[i]="28,"..i..",2,10\n" end
     cycle(false,false,{scroll=true,gbw_calls_v1={table.concat(saved)}})

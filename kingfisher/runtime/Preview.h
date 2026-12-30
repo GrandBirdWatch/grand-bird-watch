@@ -9,7 +9,7 @@ constexpr const char* fishing[]={"翠鸟俯冲入水","翠鸟衔鱼返枝","翠�
 static_assert(std::size(fishing)==std::size(clips::Kingfisher));
 constexpr const char* displays[]={"翠鸟捕鱼","夜鹭伸颈捕鱼","乌鸫抬头鸣唱","夜鹰展翅"};
 static_assert(std::size(displays)==speciesCount);
-static std::atomic<bool> open{},hold{};
+static std::atomic<bool> hold{};
 static void VISE_CALL setMode(void*,int32_t index) {
     if(U(index)<=1 && hold.exchange(index!=0)!=(index!=0)) queueCommand(ClearPreview);
 }
@@ -19,10 +19,6 @@ static void VISE_CALL orient(void*,int32_t value) {
     if(U(value)<std::size(angles)) angle.store(U(value));
 }
 static std::atomic<U> group{},variant[count]{},selection{};
-static void VISE_CALL expand(void*,int32_t value) {
-    open.store(value!=0);
-    if(!value) queueCommand(ClearPreview);
-}
 static void VISE_CALL choose(void*,int32_t value) {
     if(U(value)<count) group.store(U(value));
 }

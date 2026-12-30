@@ -1,4 +1,4 @@
-"""Portable source checks. The only tracked binaries are the recordings and README poster."""
+"""Portable source checks for the GBW runtime, recordings, poster and legacy glyphs."""
 from pathlib import Path
 import ast
 from hashlib import sha256
@@ -16,9 +16,38 @@ from flock import BLACKBIRD_ALARMS, BLACKBIRD_SONGS, BLACKBIRD_WALKS, EXTRA, mot
 import progress_card as grid
 
 POSTER = "docs/art/grand-bird-watch-poster-v3.png"
+GLYPHS = "kingfisher/phone/gbw_glyphs_18_f7539447.png"
 
 
 class Source(unittest.TestCase):
+    def test_language_tables(self):
+        from phone.locale_hashes import generate, GROUPS
+        source = (ROOT / "kingfisher/KingfisherBirdID.luau").read_text("utf8")
+        hashes = generate()
+        self.assertIn(hashes["hash.luau"], source)
+        self.assertEqual(hashes["Language18.h"], (ROOT / "kingfisher/phone/Language18.h").read_text("utf8"))
+        self.assertIn('pcall(vise.native.call,"0x397CA033246E825A","->u32")', source)
+        self.assertNotIn('sparrow == "麻雀"', source)
+        labels = source.split("local L = { codes=", 1)[1].split("\n}}", 1)[0]
+        self.assertEqual(re.findall(r'"([^"]+)"', labels.splitlines()[0]), [g.split()[0] for g in GROUPS])
+        rows = re.findall(r'^    (\w+) = \{(".*")\},$', labels, re.M)
+        self.assertEqual(len(rows), 72)
+        prompts = source.split("L.trackingPrompts = {", 1)[1].split("\n}", 1)[0]
+        hud = re.findall(r'^    (\w+) = \{(".*")\},$', prompts, re.M)
+        self.assertEqual({k for k, _ in hud}, {"pin", "track", "switchPin", "switch", "unpin", "stop"})
+        self.assertEqual(len({k for k, _ in rows + hud}), 78)
+        for language in zip(*(ast.literal_eval("[" + raw + "]") for _, raw in hud)):
+            self.assertEqual(len(set(language)), 6, language)
+        for key, raw in rows + hud:
+            values = ast.literal_eval("[" + raw + "]")
+            self.assertEqual(len(values), 13, key)
+            for item in values:
+                self.assertTrue(0 < len(item.encode("utf8")) <= 255, key)
+                self.assertEqual(values[0].count("%s"), item.count("%s"), key)
+        self.assertEqual(sha256((ROOT / GLYPHS).read_bytes()).hexdigest(),
+                         "f7a5933382edd2c0860078246129b08bd5cb2f5d522edcfe7585d45aac27763b")
+        self.assertIn(Path(GLYPHS).stem, source)
+
     def test_readme_poster(self):
         with (ROOT / POSTER).open("rb") as f:
             self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
@@ -79,9 +108,19 @@ class Source(unittest.TestCase):
 
     def test_grid_description(self):
         script = (ROOT / "kingfisher/KingfisherGrid.luau").read_text(encoding="utf8")
-        rows = re.findall(
-            r'code = "(\w+)", description = 0x([A-F0-9]+),\s+name = "(\w+)",\s+'
-            r'zh = "([^"]+)",\s+en = "([^"]+)"', script)
+        phone = (ROOT / "kingfisher/KingfisherBirdID.luau").read_text(encoding="utf8")
+        pictures = re.findall(r'code = "(\w+)", description = 0x([A-F0-9]+),\s+name = "(\w+)"', script)
+        keys = re.search(r'local descriptionKeys = \{(.*?)\}',phone)[1]
+        self.assertEqual(re.findall(r"0x([0-9A-F]+)",keys), [row[1] for row in pictures])
+        names, descriptions = [
+            [re.findall(r'"([^"]+)"', lang) for lang in re.findall(r'\{ -- [^\n]+\n([\s\S]*?)\n        \},', block)]
+            for block in phone.split("L.birds = {",1)[1].split("local descriptionKeys",1)[0].split("local descriptions =")]
+        for entries, size in ((names, 15), (descriptions, 4)):
+            self.assertEqual(len(entries), 13)
+            for language in entries:
+                self.assertEqual(len(set(language)), size)
+                self.assertTrue(all(0 < len(text.encode("utf8")) <= 255 for text in language))
+        rows = [(*picture, descriptions[-1][i], descriptions[0][i]) for i, picture in enumerate(pictures)]
         codes = ["kingfisher", "nightheron", "blackbird", "nightjar"]
         self.assertEqual([r[0] for r in rows], codes)
         self.assertEqual([c.code for c in grid.CARDS], codes)
@@ -136,7 +175,7 @@ class Source(unittest.TestCase):
         for name in filter(None, paths):
             path = ROOT / name
             self.assertNotIn(Path(name).parts[0], ("build", "dist", ".venv", "output"))
-            if name in (POSTER, "kingfisher/runtime/XC815589.wav", "kingfisher/runtime/XC476785.wav", "kingfisher/runtime/XC758306.wav") or name in {
+            if name in (POSTER, GLYPHS, "kingfisher/runtime/XC815589.wav", "kingfisher/runtime/XC476785.wav", "kingfisher/runtime/XC758306.wav") or name in {
                     f"kingfisher/runtime/{take}.wav" for take in BLACKBIRD_SONGS + BLACKBIRD_ALARMS}:
                 continue
             if name != "kingfisher/grid10/policy.hpp":

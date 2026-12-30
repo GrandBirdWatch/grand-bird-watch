@@ -192,7 +192,7 @@ function Home.capture(active,dt)
     local ok,result=pcall(g.phone.select_watch,0xE15DE0A1,active)
     if ok and result==true then
         Home.held,Home.retry=active,0
-        say("scanner=16 home launch blocked="..tostring(active))
+        say("scanner=20 home launch blocked="..tostring(active))
     elseif active then
         if Home.retry==0 then say("home launch watch unavailable, using phone controls") end
         Home.retry=2
@@ -349,23 +349,23 @@ end
 -- Simulated calls. Pulse spacing and envelopes distinguish voice families.
 -- No microphone access, mixing, playback, or modification of a bird.
 local voices = {
-    water = { "低哑短声", "Raspy croak", 1.8, 3 },
-    owl = { "夜间长鸣", "Night call", 1.2, 2 },
-    harsh = { "粗哑连叫", "Raucous calls", 2.8, 4 },
-    honk = { "嘹亮号声", "Honk", 1.4, 3 },
-    chirp = { "轻快啁啾", "Chirps", 5.1, 6 },
-    duck = { "嘎嘎声", "Quacks", 3, 4 },
-    song = { "婉转鸣唱", "Song", 3.8, 5 },
-    hawk = { "高空长哨", "High whistle", 1.7, 2 },
-    hiss = { "低沉嘶声", "Hiss", 1.1, 4 },
-    parrot = { "尖声呼喊", "Squawks", 3.1, 4 },
-    gull = { "起伏长叫", "Rising calls", 2.2, 3 },
-    long = { "悠长鸣声", "Long call", 1.3, 2 },
-    hen = { "咯咯声", "Clucks", 4.1, 5 },
-    whistle = { "清脆短哨", "Short whistle", 3.3, 3 },
-    drum = { "连续敲击", "Drumming", 7.3, 7 },
-    coo = { "咕咕声", "Cooing", 2, 3 },
-    low = { "低鸣", "Low call", 1.6, 3 },
+    water = { 1.8, 3 },
+    owl = { 1.2, 2 },
+    harsh = { 2.8, 4 },
+    honk = { 1.4, 3 },
+    chirp = { 5.1, 6 },
+    duck = { 3, 4 },
+    song = { 3.8, 5 },
+    hawk = { 1.7, 2 },
+    hiss = { 1.1, 4 },
+    parrot = { 3.1, 4 },
+    gull = { 2.2, 3 },
+    long = { 1.3, 2 },
+    hen = { 4.1, 5 },
+    whistle = { 3.3, 3 },
+    drum = { 7.3, 7 },
+    coo = { 2, 3 },
+    low = { 1.6, 3 },
 }
 local RADIUS, STRIDE = 250, 64
 local LEAD_IN = 10
@@ -376,13 +376,516 @@ local tracked, idleAt = {}, 0
 local pictures, app, opened = {}, nil, false
 local wait, lost, localeAttempts, reported = 0, 0, 0, nil
 local host, stopped, claimed = nil, false, false
-local chinese, zh = false, false
 local label = buffer.create(256)
 local time, started, due, last = 0, 0, 0, nil
 local backend, batch = nil, nil
 local yaw = 0
-local function text(cn, en) return if zh then cn else en end
-local function title(pair) return text(pair[1], pair[2]) end
+-- Columns follow the game's text archives, with separate Spanish and Chinese editions.
+local L = { codes={"en","fr","de","it","es","pt","pl","ru","ko","zh-TW","ja","es-MX","zh-CN"},
+    lang=1, checked=false, due=0, tile=0, names={}, retry={}, keys={}, compass={}, ui={
+    title = {"Bird ID", "Chant d’oiseau", "Vogelstimmen", "Canti di uccelli", "Cantos de aves", "Cantos de aves", "Głosy ptaków", "Голоса птиц", "새소리 도감", "聽聲辨鳥", "鳥の声", "Cantos de aves", "听声辨鸟"},
+    call = {"Bird call", "Cri d’oiseau", "Vogelruf", "Richiamo", "Reclamo", "Canto de ave", "Głos ptaka", "Крик птицы", "새소리", "鳥鳴", "鳴き声", "Canto de ave", "鸟鸣"},
+    last = {"Last call", "Dernier cri", "Letzter Ruf", "Ultimo richiamo", "Último canto", "Último canto", "Ostatni głos", "Последний крик", "마지막 울음", "上次鳴叫", "最後の鳴き声", "Último canto", "最后鸣叫"},
+    locating = {"Locating", "Localisation", "Wird geortet", "Ricerca", "Localizando", "Localizando", "Szukanie", "Поиск", "위치 탐색 중", "重新定位", "再検索中", "Localizando", "重新定位"},
+    tracking = {"Tracking", "Suivi", "Ortung", "Inseguimento", "Siguiendo", "Rastreando", "Śledzenie", "Слежение", "추적 중", "追蹤中", "追跡中", "Rastreando", "追踪中"},
+    saved = {"Saved", "Enregistré", "Gespeichert", "Salvato", "Guardado", "Salvo", "Zapisano", "Сохранено", "저장됨", "已儲存", "保存済み", "Guardado", "已保存"},
+    hours = {"%sh ago", "Il y a %s h", "vor %s Std.", "%s h fa", "Hace %s h", "Há %s h", "%s godz. temu", "%s ч назад", "%s시간 전", "%s 小時前", "%s時間前", "Hace %s h", "%s 小时前"},
+    mins = {"%sm ago", "Il y a %s min", "vor %s Min.", "%s min fa", "Hace %s min", "Há %s min", "%s min temu", "%s мин назад", "%s분 전", "%s 分鐘前", "%s分前", "Hace %s min", "%s 分前"},
+    secs = {"%ss ago", "Il y a %s s", "vor %s Sek.", "%s s fa", "Hace %s s", "Há %s s", "%s s temu", "%s с назад", "%s초 전", "%s 秒前", "%s秒前", "Hace %s s", "%s 秒前"},
+    strong = {"Strong", "Fort", "Stark", "Forte", "Fuerte", "Forte", "Silny", "Сильный", "강함", "強", "強", "Fuerte", "强"},
+    medium = {"Medium", "Moyen", "Mittel", "Medio", "Medio", "Médio", "Średni", "Средний", "보통", "中", "中", "Media", "中"},
+    weak = {"Weak", "Faible", "Schwach", "Debole", "Débil", "Fraco", "Słaby", "Слабый", "약함", "弱", "弱", "Débil", "弱"},
+    back = {"Back", "Retour", "Zurück", "Indietro", "Atrás", "Voltar", "Wstecz", "Назад", "뒤로", "返回", "戻る", "Atrás", "返回"},
+    list = {"List", "Liste", "Liste", "Elenco", "Lista", "Lista", "Lista", "Список", "목록", "清單", "リスト", "Lista", "列表"},
+    details = {"Details", "Détails", "Details", "Dettagli", "Detalles", "Detalhes", "Szczegóły", "Подробности", "상세 정보", "詳細資料", "詳細", "Detalles", "详情"},
+    previous = {"Previous bird", "Oiseau précédent", "Vorheriger Vogel", "Uccello precedente", "Ave anterior", "Ave anterior", "Poprzedni ptak", "Предыдущая птица", "이전 새", "上一隻", "前の鳥", "Ave anterior", "上一只"},
+    next = {"Next bird", "Oiseau suivant", "Nächster Vogel", "Uccello successivo", "Ave siguiente", "Próxima ave", "Następny ptak", "Следующая птица", "다음 새", "下一隻", "次の鳥", "Ave siguiente", "下一只"},
+    cancel = {"Cancel", "Annuler", "Abbrechen", "Annulla", "Cancelar", "Cancelar", "Anuluj", "Отмена", "취소", "取消", "キャンセル", "Cancelar", "取消"},
+    confirm = {"Clear list", "Confirmer la suppression", "Löschen bestätigen", "Conferma eliminazione", "Confirmar borrado", "Confirmar exclusão", "Potwierdź usunięcie", "Подтвердить очистку", "삭제 확인", "確認清空", "消去を確定", "Confirmar borrado", "确认清空"},
+    clear = {"Clear list", "Vider la liste", "Liste leeren", "Svuota elenco", "Vaciar lista", "Limpar lista", "Wyczyść listę", "Очистить список", "목록 비우기", "清空清單", "リストを消去", "Borrar lista", "清空列表"},
+    clearAsk = {"Clear list?", "Vider la liste ?", "Liste leeren?", "Svuotare l’elenco?", "¿Vaciar lista?", "Limpar lista?", "Wyczyścić listę?", "Очистить список?", "목록을 비울까요?", "清空清單？", "リストを消去しますか？", "¿Borrar lista?", "清空列表？"},
+    oneRecord = {"Delete 1 record", "Supprimer 1 entrée", "1 Eintrag löschen", "Elimina 1 voce", "Borrar 1 registro", "Excluir 1 registro", "Usuń 1 wpis", "Удалить 1 запись", "기록 1개 삭제", "將刪除 1 筆紀錄", "記録を1件削除", "Borrar 1 registro", "将删除全部 1 条记录"},
+    records = {"Delete all %s records", "Supprimer les %s entrées", "Alle %s Einträge löschen", "Elimina tutte le %s voci", "Borrar los %s registros", "Excluir os %s registros", "Liczba wpisów do usunięcia – %s", "Будет удалено записей – %s", "기록 %s개 모두 삭제", "將刪除全部 %s 筆紀錄", "記録を全%s件削除", "Borrar los %s registros", "将删除全部 %s 条记录"},
+    willStop = {"Tracking will stop", "Le suivi prendra fin", "Die Ortung wird beendet", "Il tracciamento verrà interrotto", "Se dejará de seguir al ave", "O rastreamento será interrompido", "Śledzenie zostanie przerwane", "Слежение прекратится", "추적이 중지됩니다", "也會停止追蹤", "追跡も停止します", "Se detendrá el rastreo", "同时停止追踪"},
+    failed = {"Clear failed. Records kept.", "Échec. Entrées conservées.", "Löschen fehlgeschlagen. Einträge behalten.", "Eliminazione fallita. Voci conservate.", "Error al vaciar. Se conservan los registros.", "Falha ao limpar. Registros mantidos.", "Błąd usuwania. Zachowano wpisy.", "Ошибка очистки. Записи сохранены.", "삭제 실패. 기록이 유지됩니다.", "清空失敗，已保留紀錄", "消去できません。記録は保持されます", "Error al borrar. Se conservaron los registros.", "清空失败，记录已保留"},
+    ready = {"Ready to track", "Suivi possible", "Ortung möglich", "Puoi seguirlo", "Seguimiento listo", "Pronto para rastrear", "Można śledzić", "Можно отследить", "추적 가능", "可追蹤", "追跡可能", "Listo para rastrear", "可追踪"},
+    nearby = {"Nearby", "À proximité", "In der Nähe", "Nelle vicinanze", "Cerca", "Por perto", "W pobliżu", "Рядом", "주변", "附近候選", "周辺の候補", "Cerca", "附近候选"},
+    first = {"1 / 2 calls", "1 / 2 cris", "1 / 2 Rufe", "1 / 2 richiami", "1 / 2 cantos", "1 / 2 cantos", "Głosy 1 / 2", "Крики 1 / 2", "울음 1 / 2회", "1 / 2 聲", "鳴き声 1 / 2", "1 / 2 cantos", "1 / 2 声"},
+    connecting = {"Connecting", "Connexion", "Verbinden", "Connessione", "Conectando", "Conectando", "Łączenie", "Подключение", "연결 중", "連線中", "接続中", "Conectando", "等待连接"},
+    listening = {"Listening", "À l’écoute", "Lauschen", "In ascolto", "Escuchando", "Escutando", "Nasłuchiwanie", "Слушаю", "듣는 중", "聆聽中", "聞き取り中", "Escuchando", "正在听"},
+    unconfirmed = {"Call unconfirmed", "Cri non confirmé", "Ruf unbestätigt", "Richiamo incerto", "Canto sin confirmar", "Canto não confirmado", "Głos niepotwierdzony", "Крик не подтверждён", "울음 미확인", "尚未確認鳴聲", "鳴き声未確認", "Canto sin confirmar", "未确认鸣声"},
+    alarm = {"Alarm call", "Cri d’alarme", "Warnruf", "Grido d’allarme", "Alarma", "Alerta", "Głos alarmowy", "Крик тревоги", "경계음", "警戒聲", "警戒声", "Alarma", "警戒声"},
+    distant = {"Distant call", "Cri lointain", "Ferner Ruf", "Richiamo lontano", "Canto lejano", "Canto distante", "Odległy głos", "Далёкий крик", "먼 울음소리", "遠處鳴聲", "遠くの鳴き声", "Canto lejano", "远处鸣声"},
+    oneBird = {"1 bird", "1 oiseau", "1 Vogel", "1 uccello", "1 ave", "1 ave", "1 ptak", "1 птица", "1마리", "1 隻", "1羽", "1 ave", "1 只"},
+    birds = {"%s birds", "%s oiseaux", "%s Vögel", "%s uccelli", "%s aves", "%s aves", "Ptaki %s", "Птиц %s", "%s마리", "%s 隻", "%s羽", "%s aves", "%s 只"},
+    empty = {"No birds nearby", "Aucun oiseau à proximité", "Keine Vögel in der Nähe", "Nessun uccello nelle vicinanze", "No hay aves cerca", "Nenhuma ave por perto", "Brak ptaków w pobliżu", "Поблизости нет птиц", "주변에 새가 없습니다", "附近暫時沒看到鳥", "周辺に鳥がいません", "No hay aves cerca", "附近暂未看到鸟"},
+    silent = {"No calls yet", "Aucun cri détecté", "Keine Rufe erkannt", "Nessun richiamo rilevato", "Aún no se oyen cantos", "Nenhum canto detectado", "Nie słychać ptaków", "Пока птиц не слышно", "아직 새소리가 없습니다", "附近暫時沒聽到鳥鳴", "まだ鳴き声が聞こえません", "Aún no se oyen cantos", "附近暂未听到鸟鸣"},
+    search = {"Listening for calls", "À l’écoute des oiseaux", "Suche nach Vogelrufen", "In ascolto di richiami", "Buscando cantos", "Escutando as aves", "Nasłuchiwanie ptaków", "Слушаю голоса птиц", "새소리를 듣는 중", "正在聆聽鳥鳴", "鳴き声を探しています", "Buscando cantos", "正在寻找声音"},
+    hint = {"Try the water or a woodland edge", "Approchez-vous de l’eau ou d’un bois", "Versuche es am Wasser oder am Waldrand", "Avvicinati all’acqua o ai margini di un bosco", "Acércate al agua o al borde de un bosque", "Tente perto da água ou da mata", "Podejdź nad wodę lub na skraj lasu", "Подойдите к воде или к опушке леса", "물가나 숲 가장자리로 이동하세요", "試著到水邊或林地邊緣", "水辺や森のそばに移動しましょう", "Acércate al agua o a la orilla del bosque", "移步到水边或林缘"},
+    nearbyBirds = {"Nearby birds", "Oiseaux à proximité", "Vögel in der Nähe", "Uccelli vicini", "Aves cercanas", "Aves próximas", "Ptaki w pobliżu", "Птицы рядом", "주변의 새", "附近候選", "周辺の鳥", "Aves cercanas", "附近候选"},
+    other = {"Other birds", "Autres oiseaux", "Andere Vögel", "Altri uccelli", "Otras aves", "Outras aves", "Inne ptaki", "Другие птицы", "기타 조류", "其他鳥類", "その他の鳥", "Otras aves", "其他鸟类"},
+    possible = {"Possible", "Possible", "Möglich", "Possibile", "Posible", "Possível", "Możliwy", "Возможно", "후보", "候選", "候補", "Posible", "候选"},
+    identified = {"Identified", "Identifiés", "Erkannt", "Identificati", "Identificadas", "Identificadas", "Rozpoznane", "Опознано", "식별됨", "已辨識", "識別済み", "Identificadas", "已识别"},
+    liveDirection = {"Live direction", "Direction en direct", "Aktuelle Richtung", "Direzione attuale", "Dirección actual", "Direção atual", "Bieżący kierunek", "Текущее направление", "현재 방향", "即時方向", "現在の方角", "Dirección actual", "实时方向"},
+    direction = {"Direction", "Direction", "Richtung", "Direzione", "Dirección", "Direção", "Kierunek", "Направление", "방향", "方向", "方角", "Dirección", "方向"},
+    source = {"Direction", "Direction du cri", "Rufrichtung", "Direzione del richiamo", "Origen del canto", "Direção do canto", "Kierunek głosu", "Откуда слышно", "소리 방향", "聲源方向", "鳴き声の方角", "Origen del canto", "声源方向"},
+    elevation = {"Elevation", "Dénivelé", "Höhenunterschied", "Dislivello", "Desnivel", "Desnível", "Różnica wysokości", "Перепад высот", "고도차", "高度差", "高低差", "Desnivel", "高差"},
+    left = {"Time left", "Temps restant", "Restzeit", "Tempo rimasto", "Tiempo restante", "Tempo restante", "Pozostały czas", "Осталось", "남은 시간", "追蹤剩餘", "残り時間", "Tiempo restante", "追踪剩余"},
+    limits = {"Tracking limits", "Limites du suivi", "Ortungslimits", "Limiti di inseguimento", "Límites de seguimiento", "Limites de rastreio", "Limity śledzenia", "Пределы слежения", "추적 한도", "追蹤上限", "追跡の上限", "Límites de rastreo", "追踪上限"},
+    signal = {"Signal", "Signal", "Signal", "Segnale", "Señal", "Sinal", "Sygnał", "Сигнал", "신호", "訊號", "信号", "Señal", "信号"},
+    newCall = {"New call  %s", "Nouveau cri  %s", "Neuer Ruf  %s", "Nuovo richiamo  %s", "Nuevo canto  %s", "Novo canto  %s", "Nowy głos  %s", "Новый крик  %s", "새 울음  %s", "新的鳴聲  %s", "新しい鳴き声  %s", "Nuevo canto  %s", "新鸣叫  %s"},
+    meters = {"%s m", "%s m", "%s m", "%s m", "%s m", "%s m", "%s m", "%s м", "%sm", "%s 公尺", "%sm", "%s m", "%s 米"},
+    within = {"%s m", "%s m", "%s m", "%s m", "%s m", "%s m", "%s m", "%s м", "%sm 이내", "%s 公尺內", "%sm以内", "%s m", "%s 米内"},
+    minutes = {"%s min", "%s min", "%s Min.", "%s min", "%s min", "%s min", "%s min", "%s мин", "%s분", "%s 分鐘", "%s分", "%s min", "%s 分钟"},
+    compass = {"N NE E SE S SW W NW", "N NE E SE S SO O NO", "N NO O SO S SW W NW", "N NE E SE S SO O NO", "N NE E SE S SO O NO", "N NE L SE S SO O NO", "N NE E SE S SW W NW", "С СВ В ЮВ Ю ЮЗ З СЗ", "북 북동 동 남동 남 남서 서 북서", "北 東北 東 東南 南 西南 西 西北", "北 北東 東 南東 南 南西 西 北西", "N NE E SE S SO O NO", "北 东北 东 东南 南 西南 西 西北"},
+    water = {"Raspy croak", "Cri rauque", "Heiseres Krächzen", "Verso rauco", "Graznido ronco", "Grunhido rouco", "Ochrypły krzyk", "Хриплый крик", "쉰 울음", "低啞短聲", "しわがれ声", "Graznido ronco", "低哑短声"},
+    owl = {"Night call", "Cri nocturne", "Nachtruf", "Richiamo notturno", "Canto nocturno", "Canto noturno", "Nocny głos", "Ночной крик", "밤 울음", "夜間長鳴", "夜の鳴き声", "Canto nocturno", "夜间长鸣"},
+    harsh = {"Raucous calls", "Cris stridents", "Raue Rufe", "Grida rauche", "Graznidos ásperos", "Gritos roucos", "Skrzek", "Резкие крики", "거친 울음", "粗啞連叫", "激しい鳴き声", "Graznidos ásperos", "粗哑连叫"},
+    honk = {"Honk", "Cri de trompette", "Trompetenruf", "Starnazzo", "Graznido fuerte", "Grasno forte", "Gęganie", "Гогот", "우렁찬 울음", "嘹亮號聲", "ラッパのような声", "Graznido fuerte", "嘹亮号声"},
+    chirp = {"Chirps", "Gazouillis", "Zwitschern", "Cinguettii", "Píos", "Pios", "Ćwierkanie", "Щебет", "지저귐", "輕快啁啾", "さえずり", "Trinos", "轻快啁啾"},
+    duck = {"Quacks", "Coin-coin", "Quaken", "Qua qua", "Cuac cuac", "Quá-quá", "Kwakanie", "Кряканье", "꽥꽥거림", "嘎嘎聲", "ガーガー声", "Cuac cuac", "嘎嘎声"},
+    song = {"Song", "Chant", "Gesang", "Canto", "Canto", "Canto", "Śpiew", "Пение", "노랫소리", "婉轉鳴唱", "美しいさえずり", "Canto", "婉转鸣唱"},
+    hawk = {"High whistle", "Sifflement aigu", "Hohes Pfeifen", "Fischio acuto", "Silbido agudo", "Assobio agudo", "Wysoki gwizd", "Высокий свист", "높은 휘파람", "高空長哨", "甲高い笛声", "Silbido agudo", "高空长哨"},
+    hiss = {"Hiss", "Sifflement sourd", "Zischen", "Sibilo", "Siseo", "Sibilo", "Syczenie", "Шипение", "쉿 소리", "低沉嘶聲", "威嚇音", "Siseo", "低沉嘶声"},
+    parrot = {"Squawks", "Piaillements", "Kreischen", "Strida", "Chillidos", "Guinchos", "Wrzaski", "Визг", "날카로운 울음", "尖聲呼喊", "鋭い叫び声", "Chillidos", "尖声呼喊"},
+    gull = {"Rising calls", "Cris montants", "Ansteigende Rufe", "Versi crescenti", "Gritos ascendentes", "Gritos ascendentes", "Wznoszące się tony", "Нарастающие крики", "높아지는 울음", "起伏長叫", "抑揚のある鳴き声", "Gritos ascendentes", "起伏长叫"},
+    long = {"Long call", "Cri prolongé", "Langer Ruf", "Richiamo lungo", "Canto largo", "Canto longo", "Długi głos", "Протяжный крик", "긴 울음", "悠長鳴聲", "長い鳴き声", "Canto largo", "悠长鸣声"},
+    hen = {"Clucks", "Gloussements", "Gackern", "Chiocciare", "Cacareo", "Cacarejo", "Gdakanie", "Кудахтанье", "꼬꼬댐", "咯咯聲", "コッコッという声", "Cacareo", "咯咯声"},
+    whistle = {"Short whistle", "Sifflement bref", "Kurzer Pfiff", "Fischio breve", "Silbido corto", "Assobio curto", "Krótki gwizd", "Короткий свист", "짧은 휘파람", "清脆短哨", "短い笛声", "Silbido corto", "清脆短哨"},
+    drum = {"Drumming", "Tambourinage", "Trommeln", "Tamburellio", "Tamborileo", "Tamborilar", "Bębnienie", "Стук", "두드리는 소리", "連續敲擊", "連打音", "Tamborileo", "连续敲击"},
+    coo = {"Cooing", "Roucoulement", "Gurren", "Tubare", "Arrullo", "Arrulho", "Gruchanie", "Воркование", "구구거림", "咕咕聲", "クークー声", "Arrullo", "咕咕声"},
+    low = {"Low call", "Cri grave", "Tiefer Ruf", "Richiamo basso", "Canto grave", "Canto grave", "Niski głos", "Низкий крик", "낮은 울음", "低鳴", "低い鳴き声", "Canto grave", "低鸣"},
+}}
+-- HUD only. The title renders the prompt text and binding together, using
+-- the same locale as the handset. The stock Stop label hides the mode.
+L.trackingPrompts = {
+    pin = {"Track last call (fixed)", "Suivre le cri (point fixe)", "Ruf markieren (fest)", "Segui richiamo (fisso)", "Seguir canto (punto fijo)", "Rastrear canto (ponto fixo)", "Śledź głos (stały punkt)", "Отметить место крика", "울음 위치 추적 (고정)", "靜態追蹤 · 鳴叫點", "鳴き声の位置を追跡（固定）", "Rastrear canto (punto fijo)", "静态追踪 · 鸣叫点"},
+    track = {"Track bird (live)", "Suivre l’oiseau en direct", "Vogel verfolgen (live)", "Segui uccello in tempo reale", "Seguir ave en tiempo real", "Rastrear ave em tempo real", "Śledź ptaka na żywo", "Следить за птицей в движении", "새 추적 (실시간)", "動態追蹤 · 即時位置", "鳥を追跡（リアルタイム）", "Rastrear ave en tiempo real", "动态追踪 · 实时位置"},
+    switchPin = {"Switch to fixed point", "Changer de point fixe", "Zu festem Rufort wechseln", "Passa al punto fisso", "Cambiar a punto fijo", "Mudar para ponto fixo", "Zmień na stały punkt", "Переключить на точку крика", "고정 위치로 전환", "切換靜態追蹤", "固定位置に追跡を切り替え", "Cambiar a punto fijo", "切换静态追踪"},
+    switch = {"Switch live target", "Changer de suivi en direct", "Live-Ziel wechseln", "Cambia bersaglio in tempo reale", "Cambiar objetivo en vivo", "Trocar alvo em tempo real", "Zmień cel śledzony na żywo", "Сменить движущуюся цель", "실시간 추적 대상 변경", "切換動態追蹤", "リアルタイムの追跡対象を変更", "Cambiar objetivo en vivo", "切换动态追踪"},
+    unpin = {"Stop fixed tracking", "Arrêter le suivi du point fixe", "Feste Markierung entfernen", "Interrompi il tracciamento fisso", "Dejar de seguir el punto fijo", "Parar de rastrear o ponto fixo", "Przestań śledzić stały punkt", "Убрать отметку места крика", "고정 추적 중지", "停止靜態追蹤", "固定位置の追跡をやめる", "Dejar de rastrear el punto fijo", "停止静态追踪"},
+    stop = {"Stop live tracking", "Arrêter le suivi en direct", "Live-Verfolgung beenden", "Interrompi il tracciamento in tempo reale", "Dejar de seguir en vivo", "Parar de rastrear em tempo real", "Zakończ śledzenie na żywo", "Прекратить слежение за птицей", "실시간 추적 중지", "停止動態追蹤", "リアルタイム追跡をやめる", "Dejar de rastrear en vivo", "停止动态追踪"},
+}
+-- Generated by locale_hashes.py. Indices are one-based.
+do
+    local ids = {
+        -- en
+        [0x08659ED8]=1, [0xE6ED6ABD]=1, [0x742DDC13]=1, [0x68FEA2E5]=1,
+        [0xDDF224D2]=1, [0x35B3AE24]=1, [0x2FA33D33]=1, [0x8B63CF8F]=1,
+        [0xDD6A9F8B]=1, [0xE9A6117E]=1, [0x091A7C7A]=1, [0x03A24EAE]=1,
+        [0x4EA6040C]=1, [0x049149A0]=1, [0xEECF456C]=1, [0xCE3A6073]=1,
+        [0xBA606ACF]=1, [0xBD19CD1E]=1, [0x1650935A]=1, [0xEE2A1CCE]=1,
+        [0xCC0D8E25]=1, [0x02CC5882]=1, [0x42E5FEE4]=1, [0x084F64C0]=1,
+        [0x8DE079DC]=1, [0xAC7C91C4]=1, [0xF44D4F54]=1, [0x81724360]=1,
+        [0x1DE3204F]=1, [0x075E4CE6]=1, [0x20B72937]=1, [0x245D8CB8]=1,
+        [0x14F01FED]=1, [0x71BAB665]=1, [0x42A96E3B]=1, [0x279D11F3]=1,
+        -- fr
+        [0xAA176149]=2, [0xE112CDA9]=2, [0xBFEAB481]=2, [0x5173ED6E]=2,
+        [0xBB542388]=2, [0xBF755177]=2, [0x4760BEF3]=2, [0xE10791BB]=2,
+        [0x2D0786ED]=2, [0xDA330732]=2,
+        -- de
+        [0x64CB58DA]=3, [0x81EAE46E]=3, [0x2FCD635A]=3, [0xB7D9E054]=3,
+        [0x466C13BB]=3, [0x600C33EA]=3, [0xB8AA75F2]=3, [0x6E18CDC7]=3,
+        -- it
+        [0x16E0B732]=4, [0x85F57482]=4, [0x7C717A3D]=4, [0xCEF14343]=4,
+        [0x5E09BB3E]=4, [0xB7E592F0]=4,
+        -- es
+        [0xC15B10C4]=5, [0x5B7CF369]=5, [0x4500CA9A]=5, [0xA681E664]=5,
+        -- pt
+        [0xBCC4F740]=6, [0x9C65EF2B]=6, [0x6FCDF60B]=6, [0xE66C9271]=6,
+        [0xCA775CAC]=6, [0xA435EA86]=6, [0x454A94A9]=6, [0x49F909ED]=6,
+        -- pl
+        [0x0FFE1DB5]=7, [0x696D7DC1]=7, [0x659E0E4E]=7, [0x4CA78A65]=7,
+        -- ru
+        [0xCF079985]=8, [0x89E75E52]=8, [0xCC6E55BC]=8, [0xB99EC452]=8,
+        -- ko
+        [0x05EB1317]=9, [0x1958CCE3]=9, [0x25504CE8]=9, [0xB2FD8C40]=9,
+        -- zh-TW
+        [0xC74B7D3D]=10, [0x583FC1DB]=10, [0x341D1DC5]=10, [0xC6F42CE2]=10,
+        [0x5893481F]=10, [0x49CEB189]=10, [0x6F917B8B]=10, [0x1A5A82DA]=10,
+        [0x9F3BBEE4]=10, [0xD257CED5]=10, [0x090DBB57]=10, [0x15E4BF82]=10,
+        [0xDEAC9FE1]=10, [0x14B939CF]=10, [0xBBA95B23]=10,
+        -- ja
+        [0x8CC421EB]=11, [0xD35BB5BA]=11, [0x6B11CE27]=11, [0x3B95B53C]=11,
+        -- es-MX
+        [0xA39448F0]=12, [0x98647C32]=12, [0x79A3D40B]=12, [0xDD3ECFEF]=12,
+        [0xE43A1A7A]=12, [0x256BFB31]=12, [0xC4064D13]=12, [0x3B979511]=12,
+        [0xC5EECB88]=12, [0x82C61C51]=12, [0x034C4642]=12, [0x84FC20BD]=12,
+        [0x98A308E9]=12, [0xE71981BD]=12, [0x8547E8CB]=12, [0x5554E4DE]=12,
+        [0xE0F793F1]=12, [0x00CA31EE]=12, [0x97D8F03D]=12, [0x75D384D8]=12,
+        [0xEC0E969F]=12, [0x0880A934]=12, [0x55C4032C]=12, [0x2F0F11DB]=12,
+        [0x3620ABEA]=12, [0xF7FE86CC]=12, [0x51E77B7B]=12, [0x6572FE6E]=12,
+        [0x3DC27F8A]=12, [0xDDBC04EC]=12, [0xB446EDD9]=12, [0x0E7E328B]=12,
+        [0xC26D5A49]=12, [0x98E9633E]=12, [0x5AC9851F]=12, [0x1DF469CE]=12,
+        [0x9AC57502]=12, [0x9F3A58B5]=12, [0x603A181C]=12, [0xB5261E0B]=12,
+        -- zh-CN
+        [0x137FA7AC]=13, [0xAE8E7348]=13, [0xA55EF860]=13, [0xFD3F6CF4]=13,
+        [0x306BAA1C]=13, [0xC0EF6F61]=13, [0xB45136C5]=13, [0xD34726DE]=13,
+        [0xC8AAB413]=13, [0xDD830229]=13, [0xD43338A4]=13, [0xCAD14B62]=13,
+    }
+    function L.index(hash)
+        return ids[hash]
+    end
+end
+do
+    -- The game has species titles even for these birds outside the Progress list.
+    -- 66 groups a hen and a tom. All three dodo models share a single title.
+    L.extraKeys = {
+        [65] = 0xA986D6EC, [66] = 0x17B919F4, [67] = 0xC491966E, [68] = 0x6D96DC11,
+        [69] = 0xDE6B234D, [70] = 0xAABFB011, [71] = 0xD2281996,
+    }
+    -- 61..64 are GBW's own species. 65..71 use the stock labels above when
+    -- available. 72..75 have no species title in the base metaped records.
+    L.birds = {
+        { -- English
+            "Common Kingfisher", "Black-crowned Night Heron", "Chinese Blackbird", "Grey Nightjar",
+            "Canada Goose", "Leonida Wild Turkey", "Dodo", "Mottled Duck",
+            "Mutated Mottled Duck", "Mutated American Herring Gull", "Mutated Eastern Brown Pelican",
+            "Bird Prototype", "Heron", "Party Dove", "Rare Colored Duck",
+        },
+        { -- French
+            "Martin-pêcheur d'Europe", "Bihoreau gris", "Merle de Chine", "Engoulevent jotaka",
+            "Bernache du Canada", "Dindon sauvage de Leonida", "Dodo", "Canard brun",
+            "Canard brun mutant", "Goéland d'Amérique mutant", "Pélican brun de l'Est mutant",
+            "Prototype d'oiseau", "Héron", "Colombe de fête", "Canard au plumage rare",
+        },
+        { -- German
+            "Eisvogel", "Nachtreiher", "Mandarinamsel", "Graunachtschwalbe",
+            "Kanadagans", "Leonida-Wildtruthuhn", "Dodo", "Floridaente",
+            "Mutierte Floridaente", "Mutierte Kanadamöwe", "Mutierter östlicher Braunpelikan",
+            "Vogelprototyp", "Reiher", "Partytaube", "Ente mit seltener Färbung",
+        },
+        { -- Italian
+            "Martin pescatore comune", "Nitticora", "Merlo cinese", "Succiacapre grigio",
+            "Oca del Canada", "Tacchino selvatico di Leonida", "Dodo", "Germano maculato",
+            "Germano maculato mutante", "Gabbiano reale americano mutante", "Pellicano bruno orientale mutante",
+            "Prototipo di uccello", "Airone", "Colomba da festa", "Anatra dal piumaggio raro",
+        },
+        { -- Spanish
+            "Martín pescador común", "Martinete común", "Mirlo chino", "Chotacabras yotaka",
+            "Barnacla canadiense", "Pavo salvaje de Leonida", "Dodo", "Ánade moteado",
+            "Ánade moteado mutante", "Gaviota argéntea americana mutante", "Pelícano pardo oriental mutante",
+            "Prototipo de ave", "Garza", "Paloma de fiesta", "Pato de plumaje inusual",
+        },
+        { -- Brazilian Portuguese
+            "Guarda-rios-comum", "Savacu", "Melro-chinês", "Noitibó-cinzento",
+            "Ganso-do-canadá", "Peru-selvagem de Leonida", "Dodô", "Pato-manchado",
+            "Pato-manchado mutante", "Gaivota-prateada-americana mutante", "Pelicano-pardo-oriental mutante",
+            "Protótipo de ave", "Garça", "Pomba de festa", "Pato de cor rara",
+        },
+        { -- Polish
+            "Zimorodek zwyczajny", "Ślepowron zwyczajny", "Drozd okopcony", "Lelek mandżurski",
+            "Bernikla kanadyjska", "Dziki indyk z Leonidy", "Dront dodo", "Krzyżówka plamista",
+            "Zmutowana krzyżówka plamista", "Zmutowana mewa popielata", "Zmutowany pelikan brunatny",
+            "Prototyp ptaka", "Czapla", "Gołąb imprezowy", "Kaczka o rzadkim ubarwieniu",
+        },
+        { -- Russian
+            "Обыкновенный зимородок", "Обыкновенная кваква", "Китайский чёрный дрозд", "Большой козодой",
+            "Канадская казарка", "Дикая индейка из Леониды", "Додо", "Пятнистая кряква",
+            "Пятнистая кряква-мутант", "Американская серебристая чайка-мутант", "Бурый пеликан-мутант",
+            "Прототип птицы", "Цапля", "Праздничный голубь", "Утка редкой окраски",
+        },
+        { -- Korean
+            "물총새", "해오라기", "대륙검은지빠귀", "쏙독새",
+            "캐나다기러기", "레오니다 야생 칠면조", "도도새", "얼룩오리",
+            "돌연변이 얼룩오리", "돌연변이 미국재갈매기", "돌연변이 동부갈색사다새",
+            "새 시제품", "왜가리", "파티 비둘기", "희귀한 깃털색의 오리",
+        },
+        { -- Traditional Chinese
+            "翠鳥", "夜鷺", "烏鶇", "灰夜鷹",
+            "加拿大雁", "雷奧奈達野火雞", "渡渡鳥", "斑鴨",
+            "變異斑鴨", "變異美洲銀鷗", "變異褐鵜鶘",
+            "原型鳥", "鷺", "派對鴿", "異色鴨",
+        },
+        { -- Japanese
+            "カワセミ", "ゴイサギ", "クロウタドリ", "ヨタカ",
+            "カナダガン", "レオナイダの野生シチメンチョウ", "ドードー", "マダラガモ",
+            "変異したマダラガモ", "変異したアメリカセグロカモメ", "変異したカッショクペリカン",
+            "鳥の試作モデル", "サギ", "パーティー用のハト", "珍しい羽色のカモ",
+        },
+        { -- Mexican Spanish
+            "Martín pescador común", "Garza nocturna corona negra", "Mirlo chino", "Chotacabras yotaka",
+            "Ganso canadiense", "Guajolote silvestre de Leonida", "Dodo", "Pato moteado",
+            "Pato moteado mutante", "Gaviota plateada americana mutante", "Pelícano café oriental mutante",
+            "Prototipo de ave", "Garza", "Paloma de fiesta", "Pato de color poco común",
+        },
+        { -- Simplified Chinese
+            "普通翠鸟", "夜鹭", "乌鸫", "普通夜鹰",
+            "加拿大大雁", "雷奥奈达野火鸡", "嘟嘟鸟", "斑鸭",
+            "变异斑鸭", "变异美洲银鸥", "变异褐鹈鹕",
+            "原型鸟", "鹭", "派对鸽", "异色鸭",
+        },
+    }
+    -- GBW discovery entries use the same name and description hashes as
+    -- Kingfisher.cpp and KingfisherGrid. Each label fits 255 UTF-8 bytes.
+    local descriptions = {
+        { -- English
+            "A flash of blue just above the water often gives away a Common Kingfisher. It watches for small fish from a low branch, dives to catch one, then returns to stun it against the branch and swallow it headfirst.",
+            "At dusk, a Black-crowned Night Heron stands motionless at the water's edge, neck tucked in. When a fish swims close, it darts forward to strike. Look for the adult's black cap and back, pale gray wings and red eyes.",
+            "A Chinese Blackbird runs a few steps across the grass, then cocks its head to look for worms. At dawn the male sings from a high perch. His orange-yellow bill and eye ring stand out against black plumage. Females are brown with a mottled throat.",
+            "By day, the mottled feathers of a Grey Nightjar blend into bark or fallen leaves. At night its loud calls carry far. On long wings it twists after insects along the forest edge. Its short bill hides a surprisingly wide mouth.",
+        },
+        { -- French
+            "Un éclair bleu au ras de l'eau trahit le martin-pêcheur d'Europe. Perché sur une branche basse, il guette les petits poissons. Il plonge, puis revient assommer sa prise contre la branche avant de l'avaler la tête la première.",
+            "Au crépuscule, le bihoreau gris se tient au bord de l'eau, le cou rentré. Dès qu'un poisson approche, il détend le cou pour le saisir. L'adulte a la calotte et le dos noirs, les ailes gris pâle et les yeux rouges.",
+            "Le merle de Chine court dans l'herbe et penche la tête pour repérer les vers. À l'aube, le mâle chante en hauteur. Son bec et son cercle oculaire jaune orangé se détachent sur son plumage noir. La femelle est brune, la gorge tachetée.",
+            "Le jour, le plumage moucheté de l'engoulevent jotaka se fond dans l'écorce ou les feuilles mortes. La nuit, ses cris portent loin. Il chasse les insectes en lisière de forêt, son bec court grand ouvert.",
+        },
+        { -- German
+            "Ein blauer Blitz über dem Wasser verrät den Eisvogel. Von einem niedrigen Ast aus hält er nach kleinen Fischen Ausschau. Nach dem Tauchgang schlägt er seine Beute gegen den Ast und schluckt sie mit dem Kopf voran.",
+            "In der Dämmerung lauert der Nachtreiher mit eingezogenem Hals am Ufer. Kommt ein Fisch nah genug, stößt er blitzschnell zu. Altvögel haben einen schwarzen Scheitel und Rücken, hellgraue Flügel und rote Augen.",
+            "Die Mandarinamsel läuft durchs Gras und legt den Kopf schief, um Würmer zu suchen. Frühmorgens singt das schwarze Männchen hoch oben im Baum. Schnabel und Augenring sind orangegelb. Das Weibchen ist braun mit gefleckter Kehle.",
+            "Tagsüber ist die gesprenkelte Graunachtschwalbe auf Rinde oder im Laub kaum zu sehen. Nachts hört man ihre Rufe von Weitem. Auf langen Flügeln jagt sie am Waldrand Insekten. Ihr kurzer Schnabel lässt sich erstaunlich weit öffnen.",
+        },
+        { -- Italian
+            "Un lampo blu a pelo d'acqua tradisce il martin pescatore comune. Da un ramo basso scruta i pesciolini e si tuffa per catturarli. Torna sul ramo, stordisce la preda sbattendola sul legno e la ingoia dalla testa.",
+            "Al crepuscolo la nitticora resta immobile sulla riva con il collo ritratto. Appena si avvicina un pesce, scatta in avanti per afferrarlo. Gli adulti hanno il dorso e la sommità del capo neri, le ali grigio chiaro e gli occhi rossi.",
+            "Il merlo cinese corre nell'erba, poi inclina il capo in cerca di lombrichi. All'alba il maschio canta da un ramo alto. Il becco e l'anello attorno all'occhio spiccano giallo arancio sul piumaggio nero. La femmina è bruna con la gola maculata.",
+            "Di giorno le piume screziate del succiacapre grigio si confondono con la corteccia o le foglie morte. Di notte il suo richiamo si sente da lontano. Caccia insetti ai margini del bosco, spalancando il becco corto.",
+        },
+        { -- Spanish
+            "Un destello azul a ras del agua delata al martín pescador común. Desde una rama baja vigila a los pececillos y se zambulle para atraparlos. Al volver, golpea a su presa contra la rama para aturdirla y se la traga de cabeza.",
+            "Al anochecer, el martinete común espera en la orilla con el cuello encogido. En cuanto se acerca un pez, estira el cuello para atraparlo. El adulto tiene el píleo y el dorso negros, las alas de color gris claro y los ojos rojos.",
+            "El mirlo chino corre por la hierba y ladea la cabeza en busca de lombrices. Al alba, el macho canta desde lo alto. El pico y el anillo ocular de color amarillo anaranjado resaltan sobre el plumaje negro. La hembra es parda con la garganta moteada.",
+            "De día, el plumaje jaspeado del chotacabras yotaka se confunde con la corteza y la hojarasca. De noche, su canto llega lejos. Con sus largas alas persigue insectos al borde del bosque. Su corto pico se abre de par en par.",
+        },
+        { -- Brazilian Portuguese
+            "Um clarão azul rente à água denuncia o guarda-rios-comum. De um galho baixo, ele observa os peixinhos e mergulha para pegar um deles. Na volta, bate a presa contra o galho para atordoá-la e a engole pela cabeça.",
+            "Ao anoitecer, o savacu fica imóvel à beira da água, com o pescoço encolhido. Assim que um peixe se aproxima, estica o pescoço num bote. O adulto tem o alto da cabeça e o dorso pretos, asas cinza-claras e olhos vermelhos.",
+            "O melro-chinês corre pela grama e inclina a cabeça em busca de minhocas. Ao amanhecer, o macho canta do alto de uma árvore. O bico e o anel ao redor dos olhos têm um tom alaranjado que realça a plumagem preta. A fêmea é marrom.",
+            "De dia, as penas malhadas do noitibó-cinzento se confundem com a casca das árvores e as folhas secas. À noite, seu canto vai longe. Ele caça insetos na borda da mata com as asas longas e o bico curto bem aberto.",
+        },
+        { -- Polish
+            "Błękitny błysk tuż nad wodą zdradza zimorodka. Z niskiej gałęzi wypatruje małych ryb. Nurkuje po zdobycz, po czym wraca na gałąź i uderza o nią rybą, żeby ją ogłuszyć. Połyka ją od głowy.",
+            "O zmierzchu ślepowron stoi nad wodą z wciągniętą szyją. Gdy podpłynie ryba, błyskawicznie wyciąga szyję i chwyta ją dziobem. Dorosły ptak ma czarny wierzch głowy i grzbiet, jasnoszare skrzydła i czerwone oczy.",
+            "Drozd okopcony podbiega po trawie i przechyla głowę, szukając dżdżownic. O świcie samiec śpiewa wysoko na drzewie. Na tle czarnych piór widać żółtopomarańczowy dziób i obrączkę wokół oka. Samica jest brązowa.",
+            "W dzień pstre pióra lelka mandżurskiego zlewają się z korą i opadłymi liśćmi. W nocy jego głos niesie się daleko. Na długich skrzydłach ściga owady na skraju lasu, szeroko otwierając krótki dziób.",
+        },
+        { -- Russian
+            "Синий блеск над водой выдаёт зимородка. С ветки он ныряет за рыбой, оглушает её ударом о ветку и глотает с головы.",
+            "В сумерках кваква замирает у воды, втянув шею. При виде рыбы она резко бьёт клювом. У взрослых птиц чёрная спина и красные глаза.",
+            "Китайский чёрный дрозд ищет червей в траве. На рассвете самец поёт на дереве. У него яркий оранжевый клюв. Самка бурая.",
+            "Днём пёстрый козодой сливается с корой и листвой. Ночью его крик слышен издалека. На опушке он ловит насекомых на лету.",
+        },
+        { -- Korean
+            "물 위로 파란빛이 번쩍인다면 물총새일 수 있다. 낮은 가지에서 물고기를 노리다 물속으로 뛰어든다. 잡은 물고기는 가지에 내리쳐 기절시킨 뒤 머리부터 삼킨다.",
+            "해 질 무렵 해오라기는 목을 움츠린 채 물가에 서 있다. 물고기가 다가오면 재빨리 목을 뻗어 낚아챈다. 다 자라면 정수리와 등은 검고 날개는 연회색이며 눈은 붉다.",
+            "대륙검은지빠귀는 풀밭을 달리다 고개를 갸웃하며 지렁이를 찾는다. 새벽에 높은 곳에서 노래하는 수컷은 검은 깃털에 주황빛 부리와 눈테가 돋보인다. 암컷은 갈색이다.",
+            "낮에는 쏙독새의 얼룩무늬 깃털이 나무껍질이나 낙엽과 어우러져 눈에 잘 띄지 않는다. 밤이면 울음소리가 멀리 퍼진다. 긴 날개를 펼치고 숲 가장자리에서 곤충을 쫓는다.",
+        },
+        { -- Traditional Chinese
+            "翠鳥貼著水面疾飛時，藍色的背羽一閃而過。牠常在低矮的樹枝上守候，一發現小魚就俯衝入水。捕到魚後，牠會回到枝頭，把魚敲昏，再從魚頭開始吞下。",
+            "傍晚，夜鷺常縮著脖子，靜靜站在淺水邊。等小魚游近，牠才猛然伸長脖子捕食。成鳥的頭頂和背部烏黑，翅膀淺灰，紅色的眼睛十分醒目。",
+            "烏鶇常在草地上跑幾步，再歪著頭找蚯蚓。清晨，雄鳥會飛到高處，仰頭鳴唱。雄鳥全身烏黑，鳥喙和眼圈呈橙黃色。雌鳥羽色偏褐，喉部和胸前有淺色斑紋。",
+            "白天，灰夜鷹伏在枝幹或落葉間，灰褐相間的斑紋幾乎與樹皮融為一體。入夜後，遠處會傳來一連串響亮的叫聲。牠展開修長的翅膀，在林緣追捕昆蟲。喙雖短，嘴卻能張得很大。",
+        },
+        { -- Japanese
+            "水面すれすれを青い光が走ったら、カワセミかもしれない。低い枝から小魚を狙い、水に飛び込んで捕らえる。枝に戻ると魚をたたきつけ、頭から丸のみにする。",
+            "夕暮れ時、ゴイサギは首を縮めて水辺にたたずむ。魚が近づくと一気に首を伸ばして捕らえる。成鳥は頭頂と背が黒く、薄い灰色の翼と赤い目が目立つ。",
+            "クロウタドリは草地を少し走っては首をかしげ、ミミズを探す。夜明けに高い枝でさえずる雄は全身が黒く、くちばしと目の周りは橙黄色。雌は褐色で喉に斑点がある。",
+            "昼間のヨタカはまだら模様の羽で樹皮や落ち葉に溶け込む。夜になると大きな鳴き声が遠くまで響く。長い翼で林の縁を飛び、短いくちばしを大きく開けて虫を捕る。",
+        },
+        { -- Mexican Spanish
+            "Un destello azul sobre el agua delata al martín pescador común. Desde una rama baja acecha a los peces pequeños y se clava en el agua para atraparlos. De vuelta en la rama, golpea a su presa para aturdirla y se la traga de cabeza.",
+            "Al caer la tarde, la garza nocturna corona negra espera en la orilla con el cuello encogido. Cuando se acerca un pez, lo atrapa de un picotazo. Los adultos tienen la coronilla y el lomo negros, las alas gris claro y los ojos rojos.",
+            "El mirlo chino corre por el pasto y ladea la cabeza en busca de lombrices. Al amanecer, el macho canta desde lo alto. El tono anaranjado del pico y del aro que rodea el ojo resalta sobre el plumaje negro. La hembra es café con la garganta moteada.",
+            "De día, las plumas moteadas del chotacabras yotaka se confunden con la corteza y las hojas secas. Por la noche, su canto se oye a lo lejos. Persigue insectos a la orilla del bosque, con las alas largas y el pico corto bien abierto.",
+        },
+        { -- Simplified Chinese
+            "普通翠鸟贴着水面疾飞时，蓝色的背羽一闪而过。它常在低枝上守候，发现小鱼便俯冲入水。捕到鱼后，它会飞回枝头，将鱼敲晕，再从鱼头开始吞下。",
+            "傍晚，夜鹭常缩着脖子站在浅水边。等小鱼游近，它才猛地伸颈出击。成鸟头顶和背部乌黑，翅膀灰白，红色的眼睛十分醒目。",
+            "乌鸫常在草地上跑几步，停下侧头寻找蚯蚓。清晨，雄鸟会飞到高处，仰头鸣唱。雄鸟全身乌黑，喙和眼圈橙黄。雌鸟羽色偏褐，喉胸部有浅色斑纹。",
+            "白天，普通夜鹰伏在枝干或落叶间，灰褐相间的斑纹几乎和树皮融为一体。入夜后，远处会传来一串响亮的叫声。它展开修长的翅膀，在林缘追虫。喙虽短，嘴却能张得很宽。",
+        },
+    }
+    local descriptionKeys = {0x86452858, 0x99EA2B30, 0xB8A7A31F, 0x25CBD71C}
+    local accepted, elapsed, lastCount = {}, 0, nil
+    function L.guide(index, changed)
+        if not L.birds[index] or not g or type(g.text_set) ~= "function" then return end
+        if changed then
+            table.clear(accepted)
+            elapsed, lastCount = 0, nil
+        end
+        elapsed += 1
+        local count = 0
+        for slot = 1, 8 do
+            local n = (slot - 1) % 4 + 1
+            local key = if slot <= 4 then birds[60+n][4] else descriptionKeys[n]
+            local value = if slot <= 4 then L.birds[index][n] else descriptions[index][n]
+            -- Older Grid and ASI builds can publish a late English or Chinese
+            -- label. When VISE only exposes stock titles, refresh our existing
+            -- eight slots every four polls. No stock label is ever overwritten.
+            local due = accepted[slot] ~= value
+            if not due then
+                local actual = L.lookup(key)
+                due = if actual then actual ~= value else elapsed % 4 == 0
+            end
+            if due then
+                local ok, saved = pcall(g.text_set, key, value)
+                accepted[slot] = if ok and saved == true then value else nil
+            end
+            if accepted[slot] then count += 1 end
+        end
+        if count ~= lastCount then
+            lastCount = count
+            say("scanner=20 guide language=" .. tostring(index-1) .. " accepted=" .. tostring(count) .. "/8")
+        end
+    end
+end
+function L.lookup(key)
+    local ok, n = pcall(vise.native.call, "VISE::_GET_TEXT_LABEL", "u32,buf,i32->i32", key, label, 256)
+    if ok and type(n) == "number" and n > 0 and n < 256 then
+        local s = buffer.readstring(label, 0, n)
+        if s ~= "NULL" and s ~= "INVALID" and s ~= "STRING" and not string.find(s, "%z") then
+            return (string.gsub(s, "\226\128\139", ""))
+        end
+    end
+    return nil
+end
+-- Only the script thread requests glyphs or reads labels. The debug HUD
+-- consumes the same cached strings, even during a language change.
+function L.warm(s)
+    if Draw.need_text then pcall(Draw.need_text, s) end
+end
+-- Standard VISE 0.9.5 has no supplemental glyph service. Use the native
+-- handset sprite target for missing characters only. Newer UI kits use
+-- their own glyph service and never load this picture.
+if not Draw.need_text and Draw.image and g.picture_load then
+    local atlas = "gbw_glyphs_18_f7539447"
+    local picture, generation
+    local supplemental = {}
+    function L.prepareLegacy()
+        local owner = if g.generation then g.generation() else 0
+        if owner ~= generation then
+            -- A detached provider has returned all of its picture holds.
+            generation, picture, L.legacy = owner, nil, false
+        end
+        if picture or L.lang == 1 then return end
+        local ok, key = pcall(g.picture_load, "KingfisherGrid/" .. atlas .. ".png", atlas)
+        if not ok or type(key) ~= "string" or key == "" then return end
+        if not next(supplemental) then
+            -- Generated by make_legacy.py. Only the supplemental glyphs
+            -- have UVs here. The game supplies the remaining letters.
+            local chars = "¿ÀÁÉÍÚßáãêíïóôùúąĆćęŁłńŚśźŻżАБВГДЗИКЛМНОПРСТУХЦЧШЩЮабвгдежзийклмнопрстуфхцчшщыьюяё。あいうえかがきくこさしすずせそただてでとなにのはばびまみめもやょよりるれわをんアィイウエオカガキギクグケゲコゴサシジスズセソタダチッツヅテデトドナニヌネノハバパヒビフブヘベペホボマミムメモャヤュユョヨラリルレロワンー䴉一七三上下世丛东中主丽乌也五亚亞亨京亮仓他以件伏位低余佛作來保信倉候停儲內全公其内再军冠凤击分切列刚删別刪别到削前剛剩加動北华南卡印即原去双反取变叢古只叫可号同后向听周呼和咕咯哑哨唱啁啄啞啾喊單嘎嘟嘲嘴嘶嘹嚇回圃園在地型塘声处変夜大天失头奈奥奧威婉孔存定实家对寻対将將對小尖尚尺尾山岩巨差已巴度异式弱強强录彩待後快悠情戒或戻打找抑拉拟拿持换探接揚換擊敗敲斑料新方时時普暂暫更最會木未朱条来東松枕林果森検橙次歐止正步残水沉沒洲派海消清済渡游源滨潛潜激濱灌火灰烈烏燕玫珍現琵瑰生用甲界留異白的看知短矶确確磯秃秒移種空突笑笛筆等米类粉粗系紀紅索紫細続緋線緣續红纳续绯缘罗美羽翅翠聆聞聲聽肩胸能脆脊腹舌航舰艦色花著葵蓝藍處號蛇表裏補褐西角訊記試詳認識警變认记识详象資败赤起趾跡踪蹤軍輕轉转轻辨边辺达近返远连追选逊通連遊達遜遠選邊部里重野金銀鋭錄録鐘钟银長长間间附限除隻隼雀雁雅雕雙雞雷面音領頭類顶领额餘馬马驳高魚鰹鱼鳥鳳鳴鴉鴞鴨鴴鴿鵜鵝鵟鵡鵰鶇鶏鶘鶴鶿鷗鷲鷸鷹鷺鸕鸚鸛鸝鸟鸡鸣鸥鸦鸫鸬鸭鸮鸻鸽鹂鹅鹈鹉鹕鹗鹚鹤鹦鹫鹬鹭鹮鹰鹳麗麻黃黄黑가간갈감강개거검결경계고골공과관구국군귀귐그금기긴깃까깨꼬꽥나날남낮내넷노높뉴는능니다닭대댐덤도독돌동됨됩두둘뒤드듣디따딱똥라락란람랑랫러렁레로록루룩류륙르를리림마막말매머먼메멕면모목무물미밍박발밤방배백베벼변별보부북분불붉비빛빠빼뿔사삭삼상새색생서세소송쇠수숲쉰쉿스슬슴습시식신실쏙아앵야약양어얼없엉에연옅오올왜외요우운울웃원월위유은을음의이인자작장재저적전점정제조종주줏중지직진집징짧찌차찬참청초총추취치친칠카캐커컨코콘쿠퀘크큰키킬타탐터털통투티파팔패펠품플피하한함해향현호혼홍확황회후휘흉희흰，？"
+            local widths = {16,24,24,20,13,27,24,21,21,21,10,10,22,22,23,23,21,23,18,21,19,10,23,20,17,17,21,17,24,22,24,19,26,22,28,23,26,33,27,28,26,22,23,20,23,22,27,25,38,38,38,21,22,21,16,22,21,28,18,24,24,20,22,28,23,22,23,22,18,18,19,27,20,23,23,33,33,29,22,31,20,21}
+            local slot = 0
+            for c in string.gmatch(chars, "[\194-\244][\128-\191]+") do
+                local x, y = slot % 48 * 42, slot // 48 * 48
+                slot += 1
+                supplemental[c] = {
+                    width = widths[slot] or 32,
+                    uv = {x/2048, y/1024, (x+42)/2048, (y+48)/1024},
+                }
+            end
+        end
+        -- The script owns this one reference until detach or unload.
+        picture, L.legacy = {key=key, name=atlas}, true
+    end
+
+    local parts, advances = {}, {}
+    local function measure(cap, face)
+        local size, width = Draw.cap_size(cap, face), 0
+        for i, part in ipairs(parts) do
+            local step = if type(part) == "string" then Draw.measure(part, size, face) else part.width * cap / 26
+            advances[i] = step
+            width += step
+        end
+        return width, size
+    end
+
+    function L.legacyWords(t, x, y, cap, face, c, align, room)
+        if not picture or not string.find(t, "[\128-\255]") then
+            return words(t, x, y, cap, face, c, align, room)
+        end
+        table.clear(parts)
+        local pos = 1
+        for first, code, after in string.gmatch(t, "()([\194-\244][\128-\191]+)()") do
+            local glyph = supplemental[code]
+            if glyph or code == "\226\128\139" then
+                if pos < first then table.insert(parts, string.sub(t, pos, first-1)) end
+                if glyph then table.insert(parts, glyph) end
+                pos = after
+            end
+        end
+        if pos == 1 then return words(t, x, y, cap, face, c, align, room) end
+        if pos <= #t then table.insert(parts, string.sub(t, pos)) end
+        local w, size = measure(cap, face)
+        if room and w > room then
+            cap *= room/w
+            w, size = measure(cap, face)
+            if w > room then
+                cap *= room/w
+                w, size = measure(cap, face)
+            end
+        end
+        if align == "center" then x -= w/2 elseif align == "right" then x -= w end
+        local scale = cap / 26
+        local opts = {size=size, face=face, color=c, capline=true}
+        for i, part in ipairs(parts) do
+            if Draw.full() then break end
+            if type(part) == "string" then
+                Draw.text(part, x, y, opts)
+            else
+                Draw.image(picture, x-2*scale, y-10*scale, 42*scale, 48*scale, c, part.uv)
+            end
+            x += advances[i]
+        end
+        return w
+    end
+end
+-- End standard glyph support.
+function L.font(s, fallback)
+    if L.legacy or L.lang == 1 then return s end
+    if Draw.text_ready and Draw.text_ready(s) then return s end
+    return fallback
+end
+function L.word(key)
+    return (L.ui[key] or L.trackingPrompts[key])[L.lang]
+end
+local function text(key, value)
+    local row = L.ui[key]
+    local s = L.font(row[L.lang], row[1])
+    return if value == nil then s else string.format(s, tostring(value))
+end
+function L.fallback(id)
+    if id > 60 then return L.birds[L.lang][id-60] end
+    return birds[id][if L.lang == 13 then 1 else 2]
+end
+local function name(id)
+    local key = if id <= 60 then birds[id][4] else L.extraKeys[id]
+    if key and time >= (L.retry[id] or 0) then
+        local native = L.lookup(key)
+        -- A text archive can lag behind the language native. Recheck a
+        -- successful first read once, and keep retrying unavailable keys.
+        if native then
+            L.retry[id] = if L.names[id] == native then math.huge else time + 2
+            L.names[id] = native
+        else
+            L.retry[id] = time + 0.75
+        end
+    end
+    local s = L.names[id] or L.fallback(id)
+    if not L.warmed[id] or L.warmed[id] ~= s then
+        L.warm(s)
+        L.warmed[id] = s
+    end
+    return s
+end
+local function distance(r)
+    return text("meters", math.floor(r.meters + 0.5))
+end
+local function bearing(r)
+    local i = math.floor(math.atan2(r.x,r.y)*4/math.pi + 0.5) % 8 + 1
+    return L.font(L.compass[i], L.englishCompass[i])
+end
+function L.axes(value)
+    local axes = {}
+    for word in string.gmatch(value,"%S+") do table.insert(axes,word) end
+    return axes
+end
+L.englishCompass = L.axes(L.ui.compass[1])
+L.compass, L.warmed = L.englishCompass, {}
+
 local Track
 local history = {limit=30,byKey={},species={},kinds=0,browseUntil=0}
 local function rowKey(r) return r.key or r.id end
@@ -555,7 +1058,7 @@ local journal = (function()
         end
         heard,history.byKey,history.species,history.kinds=saved,byKey,species,kinds
         lastTotal,lastArchived=#saved,#saved
-        if #saved>0 then say("restored bird locations="..#saved.." scanner=16") end
+        if #saved>0 then say("restored bird locations="..#saved.." scanner=20") end
     end
     if store and store.get and store.set then
         writable=pcall(restore)
@@ -603,7 +1106,7 @@ local journal = (function()
             -- The publisher can verify the remaining prefix without logging coordinates.
             if lastTotal~=#heard or lastArchived~=archived then
                 lastTotal,lastArchived=#heard,archived
-                say("saved bird locations="..lastTotal.." archived="..archived.." scanner=16")
+                say("saved bird locations="..lastTotal.." archived="..archived.." scanner=20")
             end
         else
             -- Never evict a contact or truncate a previous save on failure.
@@ -694,7 +1197,7 @@ local function pulse(source,id,wx,wy,wz,kind,stamp,sampled,model)
             kind=kind, stamp=stamp, handle=if source=="preview" or source=="distant" then nil else source}
         pulses[source] = p
         if not lastCueLog[id] or time-lastCueLog[id] >= 4 then
-            say("scanner=16 cue=" .. kind .. " bird=" .. id .. " open=" .. tostring(opened))
+            say("scanner=20 cue=" .. kind .. " bird=" .. id .. " open=" .. tostring(opened))
             lastCueLog[id] = time
         end
     elseif stamp~=nil and not p.stamp then
@@ -925,7 +1428,7 @@ local function recordings(x,y,z)
     if type(now) ~= "number" then return end
     if time-lastPacketLog>=5 then
         lastPacketLog = time
-        say("scanner=16 playback packet timer=" .. now .. " radius=" .. RADIUS)
+        say("scanner=20 playback packet timer=" .. now .. " radius=" .. RADIUS)
     end
     local function ageMs(off) return (now-buffer.readu32(data,off)) % 4294967296 end
     local voice = buffer.readu32(data,36)
@@ -1017,7 +1520,7 @@ local function updateCalls(historyOnly)
             if w.base and time-w.at<=0.32 then poses+=1 end
             if w.closed and time-w.closed<=LEAD_IN then cycles+=1 end
         end
-        say("scanner=16 radius=" .. RADIUS .. " watched=" .. #watch .. " heard=" .. #heard .. " source=" .. tostring(voiceOnline)
+        say("scanner=20 radius=" .. RADIUS .. " watched=" .. #watch .. " heard=" .. #heard .. " source=" .. tostring(voiceOnline)
             .. " jawSamples=" .. poses .. " recentClosures=" .. cycles)
     end
 end
@@ -1131,34 +1634,7 @@ end
 
 local bg, panel, accent, white, muted, line, warm =
     { 1, 3, 5 }, { 3, 13, 16 }, { 39, 200, 142 }, { 220, 234, 230 }, { 86, 120, 126 }, { 9, 29, 31 }, { 245, 127, 33 }
-local bearings = { "北","东北","东","东南","南","西南","西","西北" }
-local compass = { "N","NE","E","SE","S","SW","W","NW" }
-local glyphs = "听声辨鸟正在等待连接附近暂未到鸣秒前分小时已保存追踪中实时方向其他鸟类移步水边或林缘只米种距离方向已识别高差声源范围东南西北信号中强弱寻找声音候选已听到看未确认远处警戒"
-glyphs ..= "新鸣叫重新定位剩余上限内分钟可最后清空列表？将删除全条记录同时停止失败，留部"
-local names = {}
-for _, pair in pairs(voices) do glyphs ..= pair[1] end
-local function lookup(key)
-    local ok, n = pcall(vise.native.call, "VISE::_GET_TEXT_LABEL", "u32,buf,i32->i32", key, label, 256)
-    if ok and type(n) == "number" and n > 0 and n < 256 then return buffer.readstring(label, 0, n) end
-    return nil
-end
-local function name(id)
-    local species = birds[id]
-    if not zh then return species[2] end
-    if not names[id] then
-        local native = if id <= 60 then lookup(species[4]) else nil
-        names[id] = if native and #native <= 66 and string.find(native, "[\128-\255]") then native else species[1]
-        Draw.need_text(names[id])
-    end
-    return if Draw.text_ready(names[id]) then names[id] else species[2]
-end
-local function distance(r)
-    return tostring(math.floor(r.meters + 0.5)) .. text(" 米", " m")
-end
-local function bearing(r)
-    local i = math.floor(math.atan2(r.x,r.y)*4/math.pi + 0.5) % 8 + 1
-    return text(bearings[i], compass[i])
-end
+
 -- VISE docs/ui/map.md and enhanced-trucks/transport/TransportMarker.inc.
 -- Use the same long-range contact parent and the existing phone artwork.
 -- One portrait, two separately held sizes. Keep the tracking style as
@@ -1191,14 +1667,14 @@ local BirdLook = (function()
         if style then return style end
         local err
         if not sprite then
-            sprite,err=add(api.sprite_add,"gbw_blackbird_16",{
+            sprite,err=add(api.sprite_add,"gbw_blackbird_20",{
                 image="KingfisherGrid/blackbird.jpg",shape="circle",fit="cover",rim=7,rim_color=0xFFFFFF,
             })
             if not sprite then return nil,"portrait: "..tostring(err) end
         end
         -- Retain one sprite across retries, including a temporarily missing
         -- sizing hook. The default-size retry keeps the same bird and parent.
-        local key=if live then "gbw_bird_contact_16" else "gbw_bird_last_call_16"
+        local key=if live then "gbw_bird_contact_20" else "gbw_bird_last_call_20"
         local opts={parent=0x3010C163,sprite=sprite,size=if live then 1.2 else 0.65}
         style,err=add(api.style_add,key,opts)
         if not style and (err=="not_supported" or err=="unavailable") then
@@ -1241,9 +1717,9 @@ local Radar = (function()
         R.clear, R.tick, R.shutdown = R.focus, R.focus, R.focus
         return R
     end
-    local label = vise.joaat and vise.joaat("GBW_BIRDID_LAST_CALL_V16")
+    local label = vise.joaat and vise.joaat("GBW_BIRDID_LAST_CALL_V20")
     local clock, inspect, sampleAt, rebuildAt = 0,0,0,0
-    local goal, source, mark, arrived, words, caption
+    local goal, source, mark, words, caption
     local lost, byCoords = false,false
     local reports = {}
     local function note(event, extra, seconds)
@@ -1261,24 +1737,24 @@ local Radar = (function()
     end
     function R.clear()
         if source then note("stopped","clear",0) end
-        goal, source, arrived, inspect = nil,nil,nil,clock
+        goal, source, inspect = nil,nil,clock
         if not mark then clearLabel() end
     end
-    local function snapshot(r,title)
-        return {key=r.key,id=r.id,handle=r.handle,x=r.wx,y=r.wy,z=r.wz,title=title}
+    local function snapshot(r,tracking)
+        return {key=r.key,id=r.id,handle=r.handle,x=r.wx,y=r.wy,z=r.wz,tracking=tracking}
     end
     local function valid(r)
         return r and r.key and not r.candidate and finite(r.wx) and finite(r.wy) and finite(r.wz)
     end
-    function R.focus(r, species, live)
+    function R.focus(r, live, tracking)
         if not valid(r) or (live and (not r.handle or not r.id or r.archived)) then return end
         local nextSource=if live then r else nil
         if source~=nextSource then
             if source then note("stopped","switch or last call",0) end
             reports, byCoords, lost = {},false,false
         end
-        source, goal = nextSource,snapshot(r,species or text("鸟鸣","Bird call"))
-        inspect, sampleAt, arrived = clock,clock,nil
+        source, goal = nextSource,snapshot(r,tracking)
+        inspect, sampleAt = clock,clock
     end
     local function follow()
         if not source then return end
@@ -1289,11 +1765,11 @@ local Radar = (function()
             note(if lost then "hold" else "resume",xyz(goal))
         end
         if not absent and (source.wx~=goal.x or source.wy~=goal.y or source.wz~=goal.z) then
-            goal=snapshot(source,goal.title)
+            goal=snapshot(source,true)
             if mark and not mark.removing then inspect=clock end
         end
     end
-    local function sample(active)
+    local function sample()
         if not goal or clock<sampleAt then return end
         sampleAt = clock+0.4
         local me = call("ped","->h")
@@ -1302,24 +1778,14 @@ local Radar = (function()
         if not x then return end
         local dx,dy,dz = goal.x-x,goal.y-y,goal.z-z
         local rr = dx*dx+dy*dy
-        -- Approach in plan view. Tree height must not prevent arrival.
-        if active or source then arrived = nil
-        elseif rr<=8*8 then
-            arrived = arrived or clock
-            if clock-arrived>=3 then
-                local h = goal.handle
-                if not h or not alive(h) or call("exists","h->b",h)==false then R.clear() return end
-                local a,b = position(h)
-                if a and ((a-x)^2+(b-y)^2>30*30) then R.clear() return end
-            end
-        elseif arrived and rr>24*24 then R.clear() return end
         -- One private VISE key. Free-text blip labels would consume a new,
         -- session-long text slot on every change of distance.
         if label and g.text_set and g.text_clear then
             local d = {x=dx,y=dy,z=dz,meters=math.sqrt(rr+dz*dz)}
-            local state = if not source then text("最后鸣叫","Last call")
-                elseif lost then text("重新定位","Locating") else text("追踪中","Tracking")
-            local s = state .. "  " .. goal.title .. "  " .. bearing(d) .. "  " .. distance(d)
+            local state = L.word(if not source then "last" elseif lost then "locating" else "tracking")
+            local axis = math.floor(math.atan2(d.x,d.y)*4/math.pi + 0.5) % 8 + 1
+            local range = string.format(L.word("meters"),tostring(math.floor(d.meters + 0.5)))
+            local s = state .. "  " .. name(goal.id) .. "  " .. L.compass[axis] .. "  " .. range
             if s~=words then
                 local ok, set = pcall(g.text_set,label,s)
                 if ok and set==true then words, caption = s,label end
@@ -1378,6 +1844,7 @@ local Radar = (function()
         buffer.writei32(cell,0,m.id)
         local ok,why=pcall(vise.native.call,"MAP::REMOVE_BLIP","buf->",cell)
         if ok and buffer.readi32(cell,0)==0 and location(m)=="gone" then
+            note("removed",if m.tracking then "tracking" else "preview",0)
             mark=nil
             return true
         end
@@ -1395,9 +1862,9 @@ local Radar = (function()
     end
     local function spawn()
         if not goal then clearLabel() return end
-        -- The mode is the user's lock. Both a streaming gap and a fallback
-        -- coordinate marker retain the large tracking portrait.
-        local tracking=source~=nil
+        -- An explicit pin uses the large portrait too, but never attaches
+        -- it to an entity. Merely browsing shows the small call preview.
+        local tracking=goal.tracking
         local got,style,why=pcall(BirdLook.get,tracking)
         if not got or type(style)~="number" or style==0 then
             inspect=clock+1
@@ -1432,7 +1899,7 @@ local Radar = (function()
     end
     local function maintain(m,p)
         local gen=generation()
-        if m.removing or not goal or m.tracking~=(source~=nil) or m.handle~=wanted()
+        if m.removing or not goal or m.tracking~=goal.tracking or m.handle~=wanted()
             or (m.generation and gen and m.generation~=gen) then
             return remove(m)
         end
@@ -1487,11 +1954,11 @@ local Radar = (function()
         end
         return false
     end
-    local function step(dt,active)
+    local function step(dt)
         clock+=dt
         if not (goal or mark) or not vise.native.available() then return end
         follow()
-        sample(active)
+        sample()
         if clock<inspect then return end
         inspect=clock+0.1
         local m=mark
@@ -1500,6 +1967,7 @@ local Radar = (function()
             if not state then return end
             if state=="gone" then
                 if not m.missing then m.missing=true return end
+                if m.removing then note("removed","deferred",0) end
                 if m.handle and source==m.owner and not lost then
                     byCoords=true
                     note("entity disappeared","fallback=coords")
@@ -1518,11 +1986,9 @@ local Radar = (function()
         end
         spawn()
     end
-    function R.tick(dt,active)
-        local before=goal
-        local ok,err=pcall(step,dt,active)
+    function R.tick(dt)
+        local ok,err=pcall(step,dt)
         if not ok then inspect=clock+1 note("unavailable",tostring(err)) end
-        return before and not goal
     end
     function R.shutdown(reason)
         if reason=="shutdown" then return end
@@ -1540,15 +2006,32 @@ local Radar = (function()
     return R
 end)()
 
--- The lock owns a single live point. History, storage and the unpinned
--- cursor continue to use the fixed position of the last distinct call.
+local guiding, lastOrigin
+local function dropGuidance()
+    guiding,lastOrigin=nil,nil
+    Radar.clear()
+    Focus.clear()
+end
+
+-- A pin owns a history row, never its moving entity. Only an explicit
+-- live tracking action can acquire a separate moving position.
 Track = (function()
-    local T = {radius=300,seconds=180}
-    local checked, eligible, nextCheck, pollAt = nil,false,0,0
+    local T = {radius=300,seconds=180,hoverPaused=false}
+    local checked, checkedCall, eligible, nextCheck, pollAt = nil,nil,nil,0,0
     local startTick, clockAt, elapsed, missingAt
+    local arrivedAt, arrivedCall
     local function timer()
         local now=call("timer","->u32")
         return if type(now)=="number" then now else nil
+    end
+    local function fixedRange(r)
+        if r.candidate or not (finite(r.wx) and finite(r.wy) and finite(r.wz)) then return false end
+        local me=call("ped","->h")
+        if not alive(me) then return nil end
+        local x,y,z=position(me)
+        if not x then return nil end
+        local planar=(r.wx-x)^2+(r.wy-y)^2
+        return planar+(r.wz-z)^2<=T.radius*T.radius,planar
     end
     local function inspect(r,previous)
         if not r or r.archived or (not r.candidate and r.calls~=2) or not alive(r.handle) then return false,"invalid" end
@@ -1583,11 +2066,12 @@ Track = (function()
         return true,x,y,z,model,px,py,pz
     end
     function T.matches(r)
-        return r and T.live and (r==T.target or (r.handle==T.live.handle and r.model==T.live.model and r.id==T.live.id))
+        return r and (r==T.target or (T.live and r.handle==T.live.handle and r.model==T.live.model and r.id==T.live.id))
     end
     function T.focusKey()
-        if not T.live then return nil end
-        return if candidates then T.live.model..T.live.handle else T.target.key
+        if not T.target then return nil end
+        if candidates then return T.live and T.live.model..T.live.handle end
+        return T.target.key
     end
     function T.rows()
         if not candidates then return heard end
@@ -1603,19 +2087,28 @@ Track = (function()
     end
     function T.action(r)
         if not r or not Radar.ready or (r.candidate==true)~=candidates then return nil end
-        if T.matches(r) then return "stop" end
-        if r.pinned or r.archived or not r.handle or (not r.candidate and r.calls~=2) then return nil end
-        if checked~=r or time>=nextCheck then
-            checked,eligible,nextCheck=r,inspect(r)==true,time+0.25
+        -- A new call must not change a visible Stop into a live lock.
+        if T.matches(r) then return if T.live then "stop" else "unpin" end
+        if r.pinned then return nil end
+        if checked~=r or checkedCall~=r.first or time>=nextCheck then
+            checked,checkedCall,nextCheck=r,r.first,time+0.25
+            eligible=if inspect(r)==true then "track" elseif fixedRange(r) then "pin" else nil
         end
-        if eligible then return if T.target then "switch" else "track" end
-        return nil
+        if not T.target or not eligible then return eligible end
+        return if eligible=="pin" then "switchPin" else "switch"
     end
     function T.stop(reason)
         if T.target then say("tracking stopped bird="..T.target.id.." reason="..reason) end
-        T.target,T.live,checked=nil,nil,nil
+        local fixed=T.target and not T.live
+        T.target,T.live,T.remaining,checked=nil,nil,nil,nil
+        arrivedAt,arrivedCall=nil,nil
         missingAt,startTick,clockAt,elapsed=nil,nil,nil,nil
         pollAt=0
+        -- Never replace a dismissed or completed pin with a hover marker.
+        if reason=="button" or reason=="list cleared" or reason=="nearby disabled" or fixed then
+            T.hoverPaused=true
+            dropGuidance()
+        end
     end
     local function move(x,y,z,px,py,pz)
         local point=T.live
@@ -1624,17 +2117,26 @@ Track = (function()
         pollAt=time+0.10
     end
     function T.toggle(r)
-        if not T.action(r) then return false end
+        local mode=T.action(r)
+        if not mode then return false end
         if T.matches(r) then T.stop("button") return true end
-        local valid,x,y,z,model,px,py,pz=inspect(r)
-        if not valid then checked=nil return false end
-        -- Revalidate the exact bird and range on the input edge before
-        -- replacing a lock. Reopening the phone never restarts its clock.
+        -- Recheck the exact action on the input edge. Never turn a stale
+        -- live prompt into a pin or attach a pin to a moving entity.
+        checked=nil
+        if mode=="pin" or mode=="switchPin" then
+            if not fixedRange(r) then return false end
+            T.live,pollAt=nil,0
+        else
+            local valid,x,y,z,model,px,py,pz=inspect(r)
+            if not valid then return false end
+            T.live={id=r.id,key=r.key,handle=r.handle,model=model}
+            move(x,y,z,px,py,pz)
+        end
         startTick,clockAt,elapsed,missingAt=timer(),time,0,nil
-        T.target=r
-        T.live={id=r.id,key=r.key,handle=r.handle,model=model,remaining=T.seconds}
-        move(x,y,z,px,py,pz)
-        say("tracking started bird="..r.id.." scanner=16 range="..T.radius.." seconds="..T.seconds)
+        arrivedAt,arrivedCall,lastOrigin=nil,nil,nil
+        T.target,T.remaining,T.hoverPaused=r,T.seconds,false
+        say("tracking started bird="..r.id.." scanner=20 range="..T.radius.." seconds="..T.seconds
+            .." mode="..(if T.live then "live" else "fixed"))
         return true
     end
     function T.poll()
@@ -1646,8 +2148,20 @@ Track = (function()
         elapsed=if now then math.max(elapsed,((now-startTick)%4294967296)/1000) else elapsed+time-clockAt
         clockAt=time
         if elapsed+1e-6>=T.seconds then T.stop("time") return end
-        T.live.remaining=math.ceil(T.seconds-elapsed)
+        T.remaining=math.ceil(T.seconds-elapsed)
         if not online or time<pollAt then return end
+        if not T.live then
+            pollAt=time+0.1
+            local valid,planar=fixedRange(T.target)
+            -- Use ground distance for arrival even under a tall tree.
+            -- A newer call restarts the dwell, never the tracking timer.
+            if valid==false then T.stop("distance")
+            elseif not valid or planar>8*8 then arrivedAt=nil
+            elseif not arrivedAt or arrivedCall~=T.target.first then
+                arrivedAt,arrivedCall=time,T.target.first
+            elseif time-arrivedAt+1e-6>=3 then T.stop("arrived") end
+            return
+        end
         local valid,x,y,z,_,px,py,pz=inspect(T.target,T.live)
         if valid==false then
             T.stop(x)
@@ -1670,14 +2184,14 @@ Track = (function()
 end)()
 
 local function age(r)
-    if r.archived then return text("已保存", "Saved") end
+    if r.archived then return text("saved") end
     local elapsed = math.max(0, time-r.seen)
-    if elapsed >= 3600 then return tostring(math.floor(elapsed/3600)) .. text(" 小时前","h ago") end
-    if elapsed >= 60 then return tostring(math.floor(elapsed/60)) .. text(" 分前","m ago") end
-    return tostring(math.floor(elapsed)) .. text(" 秒前", "s ago")
+    if elapsed >= 3600 then return text("hours",math.floor(elapsed/3600)) end
+    if elapsed >= 60 then return text("mins",math.floor(elapsed/60)) end
+    return text("secs",math.floor(elapsed))
 end
 local function strength(r)
-    return if r.meters <= 60 then text("强","Strong") elseif r.meters <= 200 then text("中","Medium") else text("弱","Weak")
+    return if r.meters <= 60 then text("strong") elseif r.meters <= 200 then text("medium") else text("weak")
 end
 
 local kingfisherUV = nil
@@ -1717,9 +2231,9 @@ local function wave(Draw, r, ink, shift)
         local t = phase + i*0.043
         local h = 4
         if voice then
-            local p = t*voice[3] + r.id*0.37
+            local p = t*voice[1] + r.id*0.37
             local burst = math.max(0, math.sin(p*math.pi)) ^ 1.7
-            local trill = 0.42 + 0.58*math.abs(math.cos(p*voice[4]+i*0.81))
+            local trill = 0.42 + 0.58*math.abs(math.cos(p*voice[2]+i*0.81))
             h += math.floor((136-83*math.min(1,r.meters/RADIUS))*burst*trill)
         else
             h = 3
@@ -1745,12 +2259,6 @@ local TrackKey = (function()
     local T = {}
     local shown, mode, view
     local lastAccept, lastExtra, lastAlt
-    local function label(action)
-        if action=="track" then return if chinese then "持续追踪" else "Track bird" end
-        if action=="switch" then return if chinese then "切换追踪" else "Switch target" end
-        if action=="stop" then return if chinese then "停止追踪" else "Stop tracking" end
-        return nil
-    end
     function T.reset()
         shown, mode, view = nil, nil, nil
         lastAccept, lastExtra, lastAlt = true, true, true
@@ -1762,10 +2270,11 @@ local TrackKey = (function()
         shown, view = if mode then rowKey(r) else nil, detail
         -- Do not let a quiet/live resort move the row under an offered tap.
         if shown and not focus then focus=shown end
-        return mode, label(mode)
+        return mode
     end
-    function T.available(r)
-        return r and shown==rowKey(r) and view==detail and (mode=="track" or mode=="switch")
+    function T.available(r,includeFixed)
+        return r and shown==rowKey(r) and view==detail and (mode=="track" or mode=="switch"
+            or (includeFixed and (mode=="pin" or mode=="switchPin")))
     end
     local function edge(action)
         local prompt=prompts[action]
@@ -1789,7 +2298,7 @@ local TrackKey = (function()
         if T.cancelBack then
             -- The native press can trail the HUD cancel edge by one tick.
             T.cancelBack=Input.held("back")
-            if T.cancelBack then return true,true end
+            if T.cancelBack then return true end
         end
         local moving=Input.pressed("up") or Input.pressed("down") or Input.pressed("left") or Input.pressed("right")
         if T.asking then
@@ -1809,34 +2318,31 @@ local TrackKey = (function()
                 T.failed=not history.erase()
                 T.asking=T.failed
             end
-            return true,true
+            return true
         end
 
-        local reserved=detail and view and mode~=nil
         local r=rows[selected()]
-        if not r then return reserved end
-        local action=if detail then "accept" else "extra"
-        local down=if detail then priorAccept else priorExtra
+        if not r then return false end
+        -- The native top face action owns tracking in both views.
+        local action="extra"
         local prompt=prompts[action]
-        local source=if shown and view==detail and rowKey(r)==shown and prompt and prompt.label==label(mode)
+        local source=if shown and view==detail and rowKey(r)==shown and prompt and prompt.label==mode
             then edge(action) else nil
         local clear=not candidates and not detail and edge("alt")
         if clear then lastAlt=true end
-        if source then
-            if detail then lastAccept=true else lastExtra=true end
-        end
+        if source then lastExtra=true end
         if not moving and not Input.held("back") then
             if clear and not priorAlt and not accept and not extra and not source then
                 T.asking,T.released,T.failed=true,false,false
-                return true,true
+                return true
             end
-            if source and not down and not alt and not clear and not (if detail then extra else accept)
+            if source and not priorExtra and not alt and not clear and not accept
                 and Track.action(r)==mode and Track.toggle(r) then
                 focus=shown
                 say("tracking input bird="..r.id.." action="..action.." source="..source.." mode="..mode)
             end
         end
-        return reserved
+        return false
     end
     return T
 end)()
@@ -1851,12 +2357,18 @@ local function clearPrompts()
     table.clear(prompts)
     promptMode, promptCheck = nil, 0
 end
+-- These labels already belong to the game. Never release a stock hash.
+L.stock = {back=0x30E1321B, cancel=0x34B5C157, details=0x249059B1}
 local function addPrompt(action, label)
     local row = {label=label}
     local ok, err = pcall(function()
-        local key = g.text_key(label)
-        if type(key) ~= "number" or key == 0 then error("text key") end
-        row.text = key
+        local key = L.stock[label]
+        if not key or not L.lookup(key) then
+            key = g.text_key(L.word(label))
+            if type(key) ~= "number" or key == 0 then error("text key") end
+            row.text = key
+        end
+        row.lang = L.lang
         local id = vise.native.call(PROMPT.begin, "->i32")
         if type(id) ~= "number" or id == 0 or id == -1 then error("begin") end
         row.id = id
@@ -1888,30 +2400,25 @@ end
 local function updatePrompts()
     local mode = if #rows == 0 then "empty" elseif detail then "detail" else "list"
     if #rows > 1 then mode ..= "+move" end
-    local action, label = TrackKey.show()
+    local action = TrackKey.show()
     if action then mode ..= "+" .. action end
     local canClear=not candidates and not detail and #rows>0
     if TrackKey.asking then mode="clear" elseif canClear then mode..="+clear" end
     if promptMode == mode and time < promptCheck then return end
-    local wanted = {back=if chinese then "返回" else "Back"}
-    if not detail then wanted.extra=label end
+    local wanted = {back="back", extra=action}
     if #rows > 0 then
-        wanted.accept = if detail then label or (if chinese then "列表" else "List") else (if chinese then "详情" else "Details")
+        wanted.accept = if detail then "list" else "details"
     end
-    if #rows > 1 then
-        wanted.up = if chinese then "上一只" else "Previous bird"
-        wanted.down = if chinese then "下一只" else "Next bird"
-    end
+    if #rows > 1 then wanted.up, wanted.down = "previous", "next" end
     if TrackKey.asking then
-        wanted={back=if chinese then "取消" else "Cancel"}
-        wanted.accept=if chinese then "确认清空" else "Clear list"
+        wanted={back="cancel",accept="confirm"}
     elseif canClear then
-        wanted.alt=if chinese then "清空列表" else "Clear list"
+        wanted.alt="clear"
     end
     for action, row in pairs(prompts) do
         local ok, valid = pcall(vise.native.call, PROMPT.valid, "i32->b", row.id)
         if ok and valid == false then row.id = nil end
-        if row.label ~= wanted[action] or not ok or not valid then
+        if row.label ~= wanted[action] or (row.text and row.lang ~= L.lang) or not ok or not valid then
             removePrompt(row)
             prompts[action] = nil
             promptMode = nil
@@ -1930,17 +2437,17 @@ end
 
 local function paint(Draw, words)
     local function displayName(id)
-        if Draw.image then return name(id) end
-        return title(birds[id]) -- cached data only, no game natives on the HUD thread
+        local s = if Draw.image then name(id) else L.names[id] or L.fallback(id)
+        return L.font(s, birds[id][2])
     end
     local function pair(y, left, right)
-        words(left, 42, y, 21, "plain", muted)
+        words(left, 42, y, 21, "plain", muted, nil, 209)
         words(right, 574, y, 22, "bold", white, "right", 310)
     end
     local index = selected()
     local r = rows[index]
-    local active = Track.matches(r) and Track.live.meters
-    local point = if active then Track.live else r
+    local active = Track.matches(r)
+    local point = if active and Track.live then Track.live else r
     local online = last and time-last <= 2.5
     local connecting = not online and time-started > 2.5
     local ink = if active or (r and current(r)) then accent else muted
@@ -1948,27 +2455,28 @@ local function paint(Draw, words)
     for i, height in ipairs({ 15, 32, 44, 24, 10 }) do
         Draw.rect(21 + 10*i, 72-height/2, 6, height, accent)
     end
-    words(text("听声辨鸟", "Bird ID"), 99, 56, 31, "bold", white)
+    words(text("title"), 99, 56, 31, "bold", white, nil, 252)
     if TrackKey.asking then
         Draw.round_rect(28,290,562,430,23,panel)
-        words(text("清空列表？","Clear list?"),309,350,34,"bold",white,"center",490)
-        local count = if #heard==1 then "Delete 1 record" else "Delete all "..#heard.." records"
-        words(text("将删除全部 "..#heard.." 条记录",count),309,454,25,"plain",white,"center",490)
+        words(text("clearAsk"),309,350,34,"bold",white,"center",490)
+        local count = if #heard==1 then text("oneRecord") else text("records",#heard)
+        words(count,309,454,25,"plain",white,"center",490)
         if Track.target then
-            words(text("同时停止追踪","Tracking will stop"),309,518,23,"plain",warm,"center",490)
+            words(text("willStop"),309,518,23,"plain",warm,"center",490)
         end
         if TrackKey.failed then
-            words(text("清空失败，记录已保留","Clear failed. Records kept."),309,610,22,"bold",warm,"center",490)
+            words(text("failed"),309,610,22,"bold",warm,"center",490)
         end
         return
     end
-    local mode = if active and Track.live.lost then text("重新定位","Locating")
-        elseif active then text("追踪中","Tracking")
-        elseif TrackKey.available(r) then text("可追踪","Ready to track")
-        elseif candidates then text("附近候选","Nearby")
-        elseif r and r.handle and r.calls==1 and not r.archived then text("1 / 2 声","1 / 2 calls")
-        elseif r then text("已保存","Saved")
-        elseif connecting then text("等待连接", "Connecting") else text("正在听", "Listening")
+    local mode = if active and not Track.live then text("last")
+        elseif active and Track.live.lost then text("locating")
+        elseif active then text("tracking")
+        elseif TrackKey.available(r) then text("ready")
+        elseif candidates then text("nearby")
+        elseif r and r.handle and r.calls==1 and not r.archived then text("first")
+        elseif r then text("saved")
+        elseif connecting then text("connecting") else text("listening")
     words(mode, 580, 61, 20, "bold", if connecting and not active then warm else accent, "right", 212)
     local shift = if not r and not candidates then 176 else 0
     Draw.round_rect(28, 139+shift, 562, 385, 23, panel)
@@ -1980,40 +2488,40 @@ local function paint(Draw, words)
             dial(Draw, point, ink)
         end
         words(displayName(r.id), 255, 178, 36, "bold", white, nil, 310)
-        local description = if candidates then text("未确认鸣声","Call unconfirmed")
-            elseif r.archived then text("已保存","Saved")
-            elseif r.kind == "alarm" then text("警戒声","Alarm call")
-            elseif r.kind == "distant" then text("远处鸣声","Distant call") else title(voices[birds[r.id][3]])
+        local description = if candidates then text("unconfirmed")
+            elseif r.archived then text("saved")
+            elseif r.kind == "alarm" then text("alarm")
+            elseif r.kind == "distant" then text("distant") else text(birds[r.id][3])
         words(description, 255, 242, 24, "bold", ink, nil, 310)
-        words(bearing(point) .. "  /  " .. distance(point) .. (if not candidates or not r.count then "" else "  /  " .. tostring(r.count) .. text(" 只", if r.count == 1 then " bird" else " birds")),
+        words(bearing(point) .. "  /  " .. distance(point) .. (if not candidates or not r.count then "" else "  /  " .. (if r.count == 1 then text("oneBird") else text("birds",r.count))),
             255, 300, 20, "plain", muted, nil, 310)
     else
-        words(if candidates then text("附近暂未看到鸟","No birds nearby") elseif online then text("附近暂未听到鸟鸣", "No calls yet") elseif connecting then
-            text("等待连接", "Connecting") else text("正在寻找声音", "Listening for calls"),
+        words(if candidates then text("empty") elseif online then text("silent") elseif connecting then
+            text("connecting") else text("search"),
             309, 228+shift, 32, "bold", white, "center", 494)
-        words(text("移步到水边或林缘", "Try the water or a woodland edge"), 309, 309+shift, 20, "plain", muted, "center", 494)
+        words(text("hint"), 309, 309+shift, 20, "plain", muted, "center", 494)
     end
     wave(Draw, r, ink, shift)
     if not r then
-        if candidates then pair(617, text("附近候选", "Nearby birds"), tostring(RADIUS) .. text(" 米"," m")) end
+        if candidates then pair(617, text("nearbyBirds"), text("meters",RADIUS)) end
     elseif detail then
-        local key = if r.id <= 64 then string.format("GBW  /  %02d", r.id) else text("其他鸟类", "Other birds")
-        words(key, 42, 574, 21, "bold", accent)
-        words(if candidates then text("候选","Possible") elseif current(r) then text("已识别","Identified") else age(r), 574, 574, 20, "bold", muted, "right")
-        words(birds[r.id][2], 42, 634, 25, "bold", white, nil, 532)
+        local key = if r.id <= 64 then string.format("GBW  /  %02d", r.id) else text("other")
+        words(key, 42, 574, 21, "bold", accent, nil, 267)
+        words(if candidates then text("possible") elseif current(r) then text("identified") else age(r), 574, 574, 20, "bold", muted, "right", 245)
+        words(displayName(r.id), 42, 634, 25, "bold", white, nil, 532)
         Draw.rect(42, 701, 532, 2, line)
-        pair(744, if active then text("实时方向","Live direction") elseif candidates then text("方向","Direction") else text("声源方向", "Direction"), bearing(point) .. "  /  " .. distance(point))
-        pair(818, text("高差", "Elevation"), string.format("%+.1f", point.z) .. text(" 米"," m"))
+        pair(744, if active and Track.live then text("liveDirection") elseif candidates then text("direction") else text("source"), bearing(point) .. "  /  " .. distance(point))
+        pair(818, text("elevation"), text("meters",string.format("%+.1f", point.z)))
         if active then
-            local seconds=Track.live.remaining
-            pair(892,text("追踪剩余","Time left"),string.format("%d:%02d  /  %d",math.floor(seconds/60),seconds%60,Track.radius)..text(" 米内"," m"))
-        elseif TrackKey.available(r) then
-            pair(892,text("追踪上限","Tracking limits"),Track.radius..text(" 米  /  "," m  /  ")..(Track.seconds/60)..text(" 分钟"," min"))
+            local seconds=Track.remaining
+            pair(892,text("left"),string.format("%d:%02d  /  ",math.floor(seconds/60),seconds%60)..text("within",Track.radius))
+        elseif TrackKey.available(r,true) then
+            pair(892,text("limits"),text("meters",Track.radius).."  /  "..text("minutes",Track.seconds/60))
         else
-            pair(892, text("信号", "Signal"), if current(r) then strength(r) else "-")
+            pair(892, text("signal"), if current(r) then strength(r) else "-")
         end
     else
-        words(if candidates then text("附近候选","Nearby birds") else text("已识别", "Identified"), 36, 570, 21, "bold", muted)
+        words(if candidates then text("nearbyBirds") else text("identified"), 36, 570, 21, "bold", muted, nil, 389)
         words(tostring(index) .. " / " .. tostring(#rows), 582, 570, 20, "bold", muted, "right")
         local first = windowStart(index)
         if #rows>3 then
@@ -2030,15 +2538,15 @@ local function paint(Draw, words)
                 Draw.rect(28, y+23, 6, 50, accent)
             end
             words(tostring(i) .. "  " .. displayName(item.id), 53, y+34, 24, "bold", if on then accent else white, nil, 297)
-            local locked = Track.matches(item) and Track.live.meters
-            words(bearing(if locked then Track.live else item), 410, y+36, 19, "plain", muted, "center", 82)
-            words(if locked then text("追踪中","Tracking") elseif candidates or item.archived or current(item) then distance(item) else age(item),
+            local locked = Track.matches(item)
+            words(bearing(if locked and Track.live then Track.live else item), 410, y+36, 19, "plain", muted, "center", 82)
+            words(if locked then text("tracking") elseif candidates or item.archived or current(item) then distance(item) else age(item),
                 565, y+36, 19, "bold", if locked then accent elseif current(item) then white else muted, "right", 100)
         end
     end
     local pending=history.incoming
     if pending and not candidates then
-        words(text("新鸣叫  ","New call  ") .. displayName(pending.id),309,1018,20,"bold",accent,"center",520)
+        words(text("newCall",displayName(pending.id)),309,1018,20,"bold",accent,"center",520)
     end
 end
 
@@ -2158,7 +2666,7 @@ local function pollDebug()
     if menuData then
         local value = menuData
         menuData = nil
-        if not menuSeen then say("menu linked kingfisher_debug scanner=16") end
+        if not menuSeen then say("menu linked kingfisher_debug scanner=20") end
         menuSeen, menuBusy = time, value >= 4096
         local range = value % 1024
         if range ~= RADIUS then
@@ -2191,19 +2699,12 @@ local function cancelHandoff()
         pcall(g.phone.overlay_set, BRIDGE, false)
     end
 end
-local guiding, lastOrigin
-local function dropGuidance()
-    guiding,lastOrigin=nil,nil
-    Radar.clear()
-    Focus.clear()
-end
 function history.erase()
     if not journal.erase() then
         say("clear failed, saved locations unchanged")
         return false
     end
     Track.stop("list cleared")
-    dropGuidance()
     -- Keep the current onsets as suppressed until actual silence or a new
     -- playback stamp. Dropping the samples would immediately repopulate.
     for _,p in pairs(pulses) do history.ignore(p) end
@@ -2219,7 +2720,7 @@ function history.erase()
     history.kinds,history.incoming,history.browseUntil=0,nil,0
     rows,focus,detail=heard,nil,false
     reported,hudBird,hudReported=nil,nil,nil
-    say("cleared bird locations scanner=16")
+    say("cleared bird locations scanner=20")
     return true
 end
 local function resetListener()
@@ -2247,7 +2748,7 @@ local function close(reason)
         batch, due, idleAt = nil, time, time
     end
     if not opened then return end
-    say("display closed reason=" .. reason .. " stage=" .. stage .. status() .. " scanner=16 input=off")
+    say("display closed reason=" .. reason .. " stage=" .. stage .. status() .. " scanner=20 input=off")
     opened, detail, focus = false, false, nil
     history.incoming,history.browseUntil=nil,0
     fallback, hudAt, candidates, rows = false, nil, false, {}
@@ -2302,11 +2803,50 @@ local function interrupted()
     if not ownsPhone(state) then return "focus lost" end
     return nil
 end
+-- LOCALIZATION::GET_CURRENT_LANGUAGE is a 32-bit language name hash.
+-- A transient unavailable native does not discard a known language.
+function L.refresh(force)
+    if (not force and time < L.due) or not vise.native.available() then return end
+    L.due = time + 0.5
+    local ok, hash = pcall(vise.native.call,"0x397CA033246E825A","->u32")
+    local index = if ok and type(hash)=="number" then L.index(hash % 2^32) else nil
+    if not index and not L.checked then
+        localeAttempts += 1
+        if localeAttempts < 6 then return end
+    end
+    local changed = not L.checked or (index ~= nil and (index ~= L.lang or not L.native)) or L.reset
+    if changed then
+        if index then L.native = true end
+        L.lang, L.checked, L.reset = index or L.lang, true, false
+        L.names, L.retry, L.warmed = {}, {}, {}
+        L.compass = L.axes(L.word("compass"))
+        local warm = {}
+        for key in pairs(L.ui) do table.insert(warm, L.word(key)) end
+        L.warm(table.concat(warm))
+        -- Do not cancel a confirmation or consume the current input edge.
+        promptCheck, lastOrigin = 0, nil
+        say("scanner=20 language=" .. L.codes[L.lang] .. " native=" .. tostring(L.native==true)
+            .. " hash=" .. tostring(hash))
+    end
+    if L.prepareLegacy then L.prepareLegacy() end
+    L.guide(L.lang, changed)
+    if app and L.tile ~= L.lang then
+        local screen = g.phone.screen_state()
+        local icon = pictures[63]
+        if not icon or not screen or screen.home_fill_active or otherOwner(screen) then return end
+        -- Same name updates the existing slot. Never remove the player's app.
+        local added, id = pcall(g.phone.app_add,"gbw_birdid",L.word("title"),icon.key)
+        if added and id == app then
+            L.tile = L.lang
+            say("scanner=20 tile language=" .. L.codes[L.lang] .. " id=" .. id)
+        end
+    end
+end
 local function start()
     local state = g.phone.screen_state()
     if otherOwner(state) then close("another app") return end
     if inCall() or time >= requestUntil then
-        say("launch cancelled scanner=16")
+        say("launch cancelled scanner=20")
         close("launch cancelled")
         return
     end
@@ -2331,13 +2871,10 @@ local function start()
     promptRetry = 0
     candidates, fallback = debugOptions.nearby, debugOptions.overlay and hudReady
     focus=Track.focusKey()
-    say("launch scanner=16 claim=true resumed=" .. tostring(handingOver))
+    say("launch scanner=20 claim=true resumed=" .. tostring(handingOver))
     handingOver = false
     for i = 61, 64 do pcall(picture, i) end
-    if chinese and Draw.need_text then
-        local ok, err = pcall(Draw.need_text, glyphs)
-        if not ok then say("font request failed: " .. tostring(err)) end
-    end
+    L.refresh(true)
 end
 
 local preparePortrait
@@ -2349,13 +2886,10 @@ local function register()
     if type(screen) ~= "table" then return end
     local active = screen.overlay_token and screen.overlay_token ~= 0
     if active and (not gridOwnsPictures or screen.overlay_label ~= APP_LABEL) then return end
-    local sparrow = lookup(0x8B81E831)
-    localeAttempts += 1
-    if localeAttempts < 6 and not sparrow then wait = 1 return end
-    chinese = sparrow == "麻雀"
+    if not L.checked then wait = 0.5 return end
     local icon, reason = picture(63)
     if not icon then say("waiting for blackbird.jpg: " .. tostring(reason)) return end
-    local id, why = g.phone.app_add("gbw_birdid", if chinese then "听声辨鸟" else "Bird ID", icon.key)
+    local id, why = g.phone.app_add("gbw_birdid", L.word("title"), icon.key)
     if type(id) == "number" and id > 0 then
         if active then
             -- v5 can already be open with Back blocked. Only the *same*
@@ -2368,11 +2902,11 @@ local function register()
             if g.phone.overlay_set(BRIDGE, true, APP_LABEL) ~= true then return end
             handingOver = true
         end
-        app, wasIdle = id, false
+        app, wasIdle, L.tile = id, false, L.lang
         -- Warm the reusable sprite independently of a map point. Wait for
         -- the next ticks so app registration and JPEG decode don't coincide.
         if Radar.ready then preparePortrait=time+0.35 end
-        say("tile registered id=" .. tostring(id) .. " scanner=16 controls=game prompts=native handoff=" .. tostring(handingOver)
+        say("tile registered id=" .. tostring(id) .. " scanner=20 controls=game prompts=native handoff=" .. tostring(handingOver)
             .. " tracking_map=" .. tostring(Radar.ready))
         if g.phone.unlocked_apps then
             local read, home = pcall(g.phone.unlocked_apps)
@@ -2388,13 +2922,12 @@ local function register()
 end
 
 local function paintGame()
-    paint(Draw, words)
+    paint(Draw, L.legacyWords or words)
 end
 local function display(dt, hand)
     Draw.begin_frame(dt)
     Draw.set_screen(W,H)
     if Draw.backend() ~= "game" then return "sprite backend" end
-    zh = chinese and Draw.text_ready and Draw.text_ready(glyphs)
     return show(hand, time, paintGame)
 end
 local function render(dt, hand)
@@ -2489,7 +3022,7 @@ local function tick(dt)
     local online = voiceSeen ~= nil and time-voiceSeen < 2.5
     if online ~= voiceOnline then
         voiceOnline = online
-        say("scanner=16 GBW voice source=" .. tostring(online))
+        say("scanner=20 GBW voice source=" .. tostring(online))
     end
     local debugOK, problem = pcall(pollDebug)
     if not debugOK then
@@ -2503,8 +3036,10 @@ local function tick(dt)
     if provider ~= host then
         claimed = false
         close("provider changed")
-        host, app, pictures, wait, localeAttempts, names = provider, nil, {}, 0, 0, {}
+        host, app, pictures, wait, localeAttempts = provider, nil, {}, 0, 0
+        L.tile, L.due, L.reset = 0, 0, true
     end
+    L.refresh(false)
     if not app then
         stage = "register"
         wait -= dt
@@ -2517,10 +3052,10 @@ local function tick(dt)
         local loaded,preview,why=pcall(BirdLook.get,false)
         if ok and style and loaded and preview then
             preparePortrait=nil
-            say("scanner=16 map avatar ready style="..tostring(style).." preview="..tostring(preview))
+            say("scanner=20 map avatar ready style="..tostring(style).." preview="..tostring(preview))
         else
             preparePortrait=time+5
-            say("scanner=16 map avatar pending "..tostring(if not ok then style elseif not loaded then preview else err or why))
+            say("scanner=20 map avatar pending "..tostring(if not ok then style elseif not loaded then preview else err or why))
         end
     end
     -- End a stale session *before* consuming the next tap, even when the
@@ -2553,7 +3088,7 @@ local function tick(dt)
     end
     if not opened then
         local idle = not g.phone.is_open() and not inCall()
-        if idle and not wasIdle then say("scanner=16 idle") end
+        if idle and not wasIdle then say("scanner=20 idle") end
         wasIdle = idle
         stage = "recent calls"
         listenBeforeLaunch()
@@ -2567,6 +3102,7 @@ local function tick(dt)
     local hand = phoneInHand()
     if not hand then
         if returning then close("back") return end
+        if not Track.target and guiding then dropGuidance() end
         listen()
         updateCalls()
         -- VISE's is_open only tests whether the home object still exists.
@@ -2599,12 +3135,12 @@ local function tick(dt)
     end
     -- Settle the opening tap per action. A held A must never lock out B.
     readControls(dt, time-started < 0.18)
-    local confirmReserved,modal=TrackKey.poll()
+    local modal=TrackKey.poll()
     maskControls()
     for action in pairs(PHONE_KEYS) do
         if action ~= "extra" and Input.pressed(action) and not observed[action] then
             observed[action] = true
-            say("input scanner=16 action=" .. action)
+            say("input scanner=20 action=" .. action)
         end
     end
     if modal then
@@ -2628,11 +3164,12 @@ local function tick(dt)
         local step = if Input.pressed("down") or Input.pressed("right") then 1
             elseif Input.pressed("up") or Input.pressed("left") then -1 else 0
         if step ~= 0 then
+            if not candidates then Track.hoverPaused=false end
             focus = rowKey(rows[(selected()-1+step) % #rows+1])
             -- Native direction repeat extends this until browsing stops.
             history.incoming,history.browseUntil=nil,time+2
         end
-        if Input.pressed("accept") and not confirmReserved then
+        if Input.pressed("accept") then
             detail = not detail
             focus = rowKey(rows[selected()])
             if not detail then history.browseUntil=if history.incoming then 0 else time+2 end
@@ -2651,12 +3188,12 @@ local function tick(dt)
             say("scroll to call bird="..incoming.id.." index="..incoming.index.." total="..#rows)
         end
     end
-    -- Merely resting the cursor on a confirmed call selects it. Keep the
-    -- destination after putting the phone away so it is useful on foot.
+    -- A cursor preview belongs to the app. Only an explicit lock belongs
+    -- to the player after returning to the desktop or closing the phone.
     local choice = rows[selected()]
     if candidates then
         if Track.target then guiding=nil elseif guiding then dropGuidance() end
-    elseif choice then
+    elseif choice and not Track.hoverPaused then
         if not Track.target and guiding ~= choice then lastOrigin=nil end
         guiding=choice
     end
@@ -2671,18 +3208,16 @@ end
 local function updateGuidance(dt)
     local previous=Track.target
     Track.poll()
-    -- Candidate locks have no static last-call point to return to.
-    if not Track.target and ((candidates and guiding) or (previous and not opened)
-        or (lastOrigin and not guiding)) then dropGuidance() end
-    local goal=Track.live or guiding
+    if not Track.target and (previous or guiding or lastOrigin)
+        and (not opened or returning or candidates or not guiding) then dropGuidance() end
+    local goal=Track.live or Track.target or guiding
     local origin=Track.live or (goal and (goal.first or goal))
     if goal and origin~=lastOrigin then
-        local ok,title=pcall(name,goal.id)
-        Radar.focus(goal, if ok then title else birds[goal.id][2],Track.live~=nil)
+        Radar.focus(goal,Track.live~=nil,Track.target~=nil)
         Focus.focus(goal)
         lastOrigin=origin
     end
-    if Radar.tick(dt,opened and not returning and not candidates) and not Track.target then dropGuidance() end
+    Radar.tick(dt)
     local enabled=false
     if goal and goal.handle and not goal.lost and not menuBusy and g.available() and vise.native.available() then
         local ok,busy=pcall(inCall)
@@ -2721,5 +3256,5 @@ vise.on_unload(function(reason)
     close("unload")
     if app then pcall(g.phone.app_remove, app) end
     -- The Luau host releases this script's picture holds on unload.
-    say("unloaded scanner=16")
+    say("unloaded scanner=20")
 end)

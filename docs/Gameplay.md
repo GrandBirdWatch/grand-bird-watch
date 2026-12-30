@@ -107,7 +107,7 @@ Yellow covers the other points. These include low wading sites. The
 scenario identifies a bird activity and position. The supporting object
 is unknown. The coordinates stay fixed even if the rendered mesh moves.
 
-**Grand Bird Watch → Spawn Map** starts **Off** for all four birds. The
+**Grand Bird Watch → Habitat map** starts **Off** for all four birds. The
 right-hand atlas draws every candidate for the selected species. Green marks
 roosts or high kingfisher perches, yellow marks feeding, hunting or other
 shoreline points. Small clusters can overlap at world scale. Set a waypoint
@@ -126,21 +126,19 @@ The model now has its own discovery label (`0x2EB683EA`). It is the 61st
 entry in both the Birds collection and the corresponding story stat list.
 Both sexes share the entry. No save edits or forced discoveries are made.
 The optional Progress card uses its own title, photo and description.
-The ASI registers the title (0x2EB683EA). KingfisherGrid.luau registers the
-description (0x86452858) separately from the picture. Both read the stock
-sparrow label to detect Simplified Chinese and fall back to English. No game
-language archive is changed. The title and description share the same discovery
-condition for both sexes. Their text keys must remain distinct.
+The controller registers the title (0x2EB683EA). Bird ID 20 maintains all four
+titles and descriptions (including 0x86452858) through the game text service
+even while the phone is closed. KingfisherGrid holds the photos independently.
+All 13 editions follow `LOCALIZATION::GET_CURRENT_LANGUAGE`. Both sexes share
+the same discovery condition. The game archives stay unchanged.
 
-After starting story mode, check vise.log for 'Kingfisher: discovery name',
-'KingfisherGrid: description ready' and 'KingfisherGrid: picture ready'.
-The description can load even if the picture is missing. To update an old
-title-only card, leave Progress, rescan VISE VFS and reopen Animals → Birds.
-If the game has cached the dataset, the new entry is read at the next launch.
+The log entry `KingfisherBirdID: scanner=20 guide language=… accepted=8/8` confirms that the
+text provider accepted the eight keys. Check the Progress page separately for
+their appearance and the four photographs.
 
 ## Fishing and flight
 
-Open **Grand Bird Watch → Animation Preview** to inspect a single clip.
+Open **Grand Bird Watch → Bird debugging → Animation preview** to inspect a single clip.
 Select **选择动作** and a **动作编号** number, then press **播放所选动作一次**.
 The first press creates a separate bird four metres ahead of the camera
 (six at 10x). Standard flight clips start two metres above the ground.

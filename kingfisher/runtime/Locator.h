@@ -32,7 +32,7 @@ static V cameraForward(Entity player) {
     return std::isfinite(yaw)?V{-std::sin(yaw),std::cos(yaw),0}:forward(player);
 }
 struct Marker {
-    char text[72]{};
+    char text[144]{};
     float x{},y{};
     bool projected{};
 };
@@ -113,7 +113,9 @@ struct Locator {
         const float meters=dist(at,pos(player));
         const Visibility v(target);
         std::snprintf(info,sizeof info,"%s / %s / %.1f m",v.state(),direction,meters);
-        std::snprintf(m.text,sizeof m.text,"%s  %s  %.1f m",kind?species[kind].name:"Kingfisher",m.projected?v.state():direction,meters);
+        const U l=gbwstd::current.load();
+        std::snprintf(m.text,sizeof m.text,"%s  %s  %.1f m",gbwmenu::species[kind][l],
+                      gbwstd::direction(m.projected?v.state():direction)[l],meters);
         publish(m);
     }
 };
