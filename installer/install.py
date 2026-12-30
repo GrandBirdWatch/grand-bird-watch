@@ -14,15 +14,17 @@ import manage as k
 def choose_runner(path):
     if path is None:
         for candidate in (APP.parent, APP.parent.parent, Path.cwd()):
-            if (candidate / "vodka.exe").is_file():
+            if any((candidate / exe).is_file() for exe in k.HOSTS):
                 return k.outside_game(candidate)
-        raw = input("Paste the folder containing vodka.exe and press Enter: ").strip().strip('"')
-        k.require(raw, "Choose the VODKA runner folder.")
+        raw = input("Paste the folder containing vodka.exe or LMB larp.exe and press Enter: ").strip().strip('"')
+        k.require(raw, "Choose the VODKA or LMB runner folder.")
         path = Path(raw)
     return k.outside_game(path.resolve(strict=True))
 
 
 def choose_game(path, runner):
+    if path is None and k.runner_exe(runner) == "larp.exe":
+        path = k.lmb_game_root(runner)
     if path is None and any((folder / "data/ttdb").is_dir() for folder in (runner, runner.parent / "game")):
         return None
     if path is None:
@@ -37,9 +39,10 @@ def choose_game(path, runner):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("action", nargs="?", choices=("install", "check-deps", "check", "remove"),
+    ap.add_argument("action", nargs="?", choices=("install", "check-deps", "check", "check-log",
+                                                  "check-hot", "hot", "hot-models", "remove"),
                     default="install")
-    ap.add_argument("--runner", type=Path, help="Folder containing vodka.exe")
+    ap.add_argument("--runner", type=Path, help="Folder containing vodka.exe or LMB larp.exe")
     ap.add_argument("--game", type=Path, help="Original GTA VI folder, for the stock texture pool")
     ap.add_argument("--package", type=Path, default=APP.parent / "package",
                     help="Override the bundled package directory")
@@ -47,10 +50,10 @@ def main():
     args = ap.parse_args()
 
     try:
-        k.require(os.name == "nt", "Use the Windows x64 VODKA runner.")
+        k.require(os.name == "nt", "Use a Windows x64 VODKA or LMB runner.")
         runner = choose_runner(args.runner)
         if args.action != "install":
-            k.manage(args.action, runner)
+            k.manage(args.action, runner, args.package, game=args.game)
             return
         package = k.outside_game(args.package)
         k.require(package.is_dir(),
@@ -59,7 +62,7 @@ def main():
         k.package_manifest(package)
         k.runner_ready(runner)
         game = choose_game(args.game, runner)
-        action = "update" if os.path.lexists(k.checked(runner, k.RECEIPT)) else "install"
+        action = "hot" if os.path.lexists(k.checked(runner, k.RECEIPT)) else "install"
         k.manage(action, runner, package, grid=not args.no_grid, game=game)
         k.manage("check", runner, game=game)
         print("Open Grand Bird Watch from F4 > Extensions & Custom Menus in story mode.")

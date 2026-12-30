@@ -20,6 +20,7 @@ struct Resident {
     BirdTransit flight{};
     NightjarOutfit outfit{};
     WalkSurface route{};
+    TakeOrder<std::size(walkTakes)> walks{};
     void release() {
         if(motion.dict) {
             motionStatus("Habitat released",kind,motion);
@@ -31,6 +32,8 @@ struct Resident {
 std::list<Resident> flock;
 U selected{},generation[speciesCount]{},scanTime{},lastDraw[speciesCount]{};
 std::minstd_rand dice{U(GetTickCount64())|1u};
+TakeOrder<std::size(songClips)> songs{};
+TakeOrder<std::size(alarmTakes)> alarms{};
 char census[speciesCount][64]{};
 
 void rememberBird(Entity e,const SpawnJob& job,U now) {
@@ -193,10 +196,10 @@ void turnTo(Resident& b,float yaw,U now) {
     b.turnFrom=b.yaw;b.turn=delta;b.turnAt=now;
     b.turnLength=140+U(std::abs(delta)*(b.kind==1?900:230));
 }
-bool route(Resident& b,float yaw) {
-    if(!b.route.probe(b.at,yaw)) return false;
+bool route(Resident& b,float yaw,const WalkTake& take) {
+    if(!b.route.probe(b.at,yaw,take)) return false;
     for(U i=1;i<=WalkSurface::segments;++i) {
-        const V p=WalkSurface::point(b.at,yaw,walkLength*i/WalkSurface::segments,b.route.rise[i]);
+        const V p=WalkSurface::point(b.at,yaw,b.route.length()*i/WalkSurface::segments,b.route.rise[i]);
         if(!shore::dry(p) || taken(p,b.e)) return false;
     }
     return true;
@@ -214,11 +217,12 @@ Motion forage(Resident& b,U now,V player) {
     // Turn while stationary. Only plant the feet on a continuous dry route.
     const auto dir=toward(player,b.at,{0,1,0});
     const float yaw=away?std::atan2(-dir.x,dir.y):b.yaw;
+    const auto& take=walkTakes[b.walks.draw(dice)];
     for(int i=0;i<5;++i) {
         const float a=yaw+(i || (!away && b.lastStep)?
             std::uniform_real_distribution<float>(-1.f,1.f)(dice)*(away?.65f:i?2.5f:.72f):0.f);
-        if(!route(b,a)) continue;
-        turnTo(b,a,now);return groundWalk;
+        if(!route(b,a,take)) continue;
+        turnTo(b,a,now);return take.clip;
     }
     return rest;
 }
@@ -247,7 +251,7 @@ Motion choose(Resident& b,U now,U hour,V player,bool call) {
         if(b.role==Role::Roost) {
             if(move && (b.sang || !prime) && travel(b,Role::Ground,now,false)) return {};
             if(!thrush.playing && now-b.lastVoice>=(b.sang?18500u:3000u) && dice()%100<(prime?81u:22u)) {
-                b.sang=true;b.lastVoice=now;return species[2].display;
+                b.sang=true;b.lastVoice=now;return songClips[songs.draw(dice)];
             }
             return rest;
         }
@@ -276,7 +280,7 @@ void poseResident(Resident& b,U now,U hour,V player,bool& due) {
     // Stop the feeding loop at night. A pull or a strike already in progress
     // can finish. A territorial call ends immediately at sunrise.
     if(b.motion.dict && ((b.kind==3 && ((sleep!=(b.motion.dict==daySleep.dict)) || call)) ||
-       (b.kind==2 && nightTime(hour) && b.motion.dict==species[2].display.dict)))
+       (b.kind==2 && nightTime(hour) && songIndex(b.motion)!=~0u)))
         interrupt(b);
     if(!b.motion.dict) {
         b.motion=choose(b,now,hour,player,call);
@@ -305,22 +309,22 @@ void poseResident(Resident& b,U now,U hour,V player,bool& due) {
         b.since=now;
     }
     if(!sleep && now-b.since>=b.motion.ms) {
-        if(b.motion.dict==groundWalk.dict) {
+        if(b.kind==2 && walkTake(b.motion)) {
             b.at=b.route.at(b.at,b.yaw,b.motion.ms);b.walked=true;b.lastStep=now;
             ENTITY::SET_ENTITY_COORDS_NO_OFFSET(b.e,b.at,true,true,false,0.f);
         }
         b.release();return;
     }
-    if(b.kind==2 && b.motion.dict==species[2].display.dict && !thrush.playing && now-b.since<250 &&
+    if(b.kind==2 && songIndex(b.motion)!=~0u && !thrush.playing && now-b.since<250 &&
        ENTITY::IS_ENTITY_PLAYING_ANIM(b.e,b.motion.dict,b.motion.clip,1))
-        thrush.start(b.e,b.at,now,Voice::Blackbird);
+        thrush.start(b.e,b.at,now,Voice::Blackbird,songIndex(b.motion));
     if(b.motion.dict==nightCall.dict && !song.playing && now-b.since<250 &&
        ENTITY::IS_ENTITY_PLAYING_ANIM(b.e,b.motion.dict,b.motion.clip,1))
         song.start(b.e,b.at,now);
     if(now-b.since>300 && !ENTITY::IS_ENTITY_PLAYING_ANIM(b.e,b.motion.dict,b.motion.clip,1)) {
         b.release();b.anchored=false;return;
     }
-    const V position=b.motion.dict==groundWalk.dict?b.route.at(b.at,b.yaw,clipMillis(b.e,b.motion,now-b.since)):b.at;
+    const V position=b.kind==2 && walkTake(b.motion)?b.route.at(b.at,b.yaw,clipMillis(b.e,b.motion,now-b.since)):b.at;
     ENTITY::SET_ENTITY_COORDS_NO_OFFSET(b.e,position,true,true,false,0.f);
     invoke<void>(Ent::SET_ENTITY_VELOCITY,b.e,V{});
     invoke<void>(Ent::SET_ENTITY_HEADING,b.e,b.yaw);

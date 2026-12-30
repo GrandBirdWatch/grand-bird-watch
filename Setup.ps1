@@ -36,8 +36,8 @@ try {
     if ($Grid) { $extra += '--grid' }
     if (-not $BuildOnly) {
         Invoke-KingfisherPython kingfisher/manage.py doctor --runner $Runner --game $Game @extra
-        if (Get-Process -Name 'vodka','game_scarlett_master' -ErrorAction SilentlyContinue) {
-            throw 'First installation needs a closed game and runner. Use -BuildOnly to prepare files now.'
+        if (Get-Process -Name 'vodka','larp','game_scarlett_master' -ErrorAction SilentlyContinue) {
+            throw 'A runner is active. Use -BuildOnly and stage supported changes with manage.py hot.'
         }
     }
     if ((& $Vicerpf --version) -notmatch '0\.7\.0') { throw 'Expected vicerpf 0.7.0.' }
@@ -53,25 +53,12 @@ try {
     if (-not $Zig) { $Zig = (Get-Command zig -CommandType Application).Source }
     if ((& $Zig version) -ne '0.14.1') { throw 'Expected Zig 0.14.1.' }
     Invoke-KingfisherPython -c 'import numpy, scipy, PIL, numba'
-    $dep = Join-Path $PSScriptRoot 'build/deps'
-    $sdk = Join-Path $dep 'VISE-0.9.5'
-    if (-not (Test-Path -LiteralPath $sdk)) {
-        New-Item -ItemType Directory -Path $dep -Force | Out-Null
-        $zip = Join-Path $dep 'VISE-0.9.5.zip'
-        Invoke-WebRequest 'https://codeload.github.com/letilav0/VISE/zip/refs/tags/v0.9.5' -OutFile $zip
-        if ((Get-FileHash -LiteralPath $zip).Hash -ne '6562E02775AC89F16F3AC8C1672C84085C98E1387BE8064C2C37AC1E124DD93A') {
-            throw 'Unexpected VISE archive. Verify the release before installing.'
-        }
-        Expand-Archive -LiteralPath $zip -DestinationPath $dep
-    }
-    if (-not (Test-Path -LiteralPath "$sdk/plugins/vise-menu/src/scarlett_runtime.cpp")) {
-        throw "Expected VISE 0.9.5 source tree under $sdk"
-    }
+    & ./kingfisher/Prepare-ViseSource.ps1
     & ./kingfisher/build.ps1 -Game $Game -Vicerpf $Vicerpf -Names $Names -Zig $Zig -Output $Output
     if (-not $BuildOnly) {
         Invoke-KingfisherPython "$Output/manage.py" install --runner $Runner --game $Game @extra
         Invoke-KingfisherPython "$Output/manage.py" check --runner $Runner
-        Write-Host 'Start the game. Open VISE > Extensions & Custom Menus > Grand Bird Watch.'
+        Write-Host 'Files verified on disk. Check the active process and Grand Bird Watch menu separately.'
     }
 } finally {
     Pop-Location

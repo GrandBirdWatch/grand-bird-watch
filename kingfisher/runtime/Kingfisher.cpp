@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <random>
 #include <span>
@@ -57,7 +58,14 @@ constexpr Species species[]{
 #include "species.inc"
 };
 constexpr U speciesCount=std::size(species);
-static_assert(species[2].display.ms==duration(Voice::Blackbird) && duration(Voice::Alarm)==1700);
+static_assert(std::size(songTakes)==std::size(songClips) && songClips[0].dict==species[2].display.dict);
+static_assert([]{
+    for(U i=0;i<std::size(songClips);++i)
+        if(songClips[i].ms!=duration(Voice::Blackbird,3,i)) return false;
+    for(const auto& w:walkTakes)
+        if(w.frames<2 || (w.frames-1)*1000!=60*w.clip.ms || w.metres[w.frames-1]<=0) return false;
+    return true;
+}());
 static std::atomic<U> selectedSpecies{};
 static bool speciesModel(uint64_t hash) {
     for(const auto& s:species) if(s.hash==hash) return true;
@@ -1370,7 +1378,7 @@ struct Controller {
             cmd&=~U(ViewSpawn|SiteSpawn);
         }
         if(!selected && (cmd&ViewSpawn)) ++clicks;
-        if(active && (cmd&animations) && preview.request(selected,cmd,cleanup.anchor)) {
+        if(active && (cmd&animations) && preview.request(selected,cmd,cleanup.anchor,dice)) {
             enqueue(preview.at,preview.direction,now,false,false,false,nullptr,{},selected);
             jobs.back().previewTicket=preview.ticket;
             feedback="等待生成预览鸟";
@@ -1750,7 +1758,8 @@ static void run() {
         status("game UI text API unavailable; skipping discovery name");
     }
     status("Blackbird song / Bo Shunqi / xeno-canto.org/1180530 / 0-4.9 s mono excerpt / CC BY-NC-SA 4.0 https://creativecommons.org/licenses/by-nc-sa/4.0/");
-    status("Blackbird alarm / Bo Shunqi / xeno-canto.org/1136970 / 95.1-96.8 s mono excerpt / CC BY-NC-SA 4.0 https://creativecommons.org/licenses/by-nc-sa/4.0/");
+    status("Blackbird songs / Bo Shunqi / xeno-canto.org/1172794 (42.26-44.76), /1174967 (7.9-11.5), /1104727 (36.77-42.07) / mono, fades / CC BY-NC-SA 4.0");
+    status("Blackbird alarm / Bo Shunqi / xeno-canto.org/1136970 / 95.1-96.8, 60.18-61.58, 77.6-78.7 s mono excerpts / CC BY-NC-SA 4.0 https://creativecommons.org/licenses/by-nc-sa/4.0/");
     status("Nightjar: Tiantian Zhao, xeno-canto.org/815589, 1.75-6.85 s, filtered, CC BY-NC-SA 4.0 https://creativecommons.org/licenses/by-nc-sa/4.0/");
     status("Call: Marie-Lan Taÿ Pamart, xeno-canto.org/476785, excerpt 4.06-6.10s, filtered, CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/");
     status("Sing: Jairam Vijayan, xeno-canto.org/758306, excerpt 8.43-9.32s, filtered, CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/");
@@ -1799,12 +1808,14 @@ static void run() {
 VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info) {
     const auto result=game::start(host,info,"Grand Bird Watch",projectVersion,{game::script<kf::run>},nullptr,false);
     if(result!=VISE_OK) return result;
-    vise_menu::scarlett::set_host_target_image(game::image.base_address,game::image.image_size,game::image.coff_timestamp);
+    // The pinned task helper expects the title span even for an extended host PE.
+    vise_menu::scarlett::set_host_target_image(game::image.base_address,game::titleBytes,game::image.coff_timestamp);
     birdTls::runtime={};
     const bool mapped=birdTls::init();
     char line[96];
     std::snprintf(line,sizeof line,"%s spawn TLS slot %d (%s) pid=%lu",projectVersion,kf::activeSlot(game::image.base_address),
-                  mapped?"Vodka":"default",static_cast<unsigned long>(GetCurrentProcessId()));
+                  mapped?"Vodka":game::image.image_size==game::lmb091Bytes?"LMB native":"default",
+                  static_cast<unsigned long>(GetCurrentProcessId()));
     kf::status(line);
     kf::BirdDefinition::connect();
     kf::plumage.connect(host);

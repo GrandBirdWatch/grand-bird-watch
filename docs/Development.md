@@ -4,6 +4,8 @@
 
 Start with [Setup.ps1](https://github.com/GrandBirdWatch/grand-bird-watch/blob/main/Setup.ps1) in PowerShell 7 on Windows x64.
 Use the [player guide](../README.md) for supported versions and local inputs.
+Follow the [current regression procedure](Adding-a-bird.zh-CN.md#current) for new birds and fixes.
+Use the [rigging and animation procedure](Adding-a-bird.zh-CN.md#rigging) for bind transforms, per-LOD joint palettes, clip encoding and frame-by-frame checks.
 Keep source, dependencies, build trees, backups and the external VISE runner
 outside the game directory. All game inputs are read-only. The project uses
 an external VFS overlay and VISE hot reload for compatible runtime updates.
@@ -18,11 +20,13 @@ $game = 'D:\Games\GTA VI'
 $tool = 'D:\Tools\vicerpf.exe'
 $names = 'D:\Tools\names.txt'
 .\Setup.ps1 -Game $game -Vicerpf $tool -Names $names -BuildOnly
-python -B -m unittest discover -s tests -v
 ```
 
-The Python installer tests use synthetic files and only the standard library.
-They can run without the game. The local build also verifies geometry, textures,
+The build and Windows CI both run `python -B tests/regression.py`. To run the
+same tests without game files, install the pinned packages in `requirements.txt`
+and run `./kingfisher/Prepare-ViseSource.ps1` first. Missing dependencies for
+skinning, LOD or motion packing fail the run. An unpacked source ZIP can only
+skip the Git index check. The local build also verifies geometry, textures,
 discovery order, VFS streams, the ASI entry point, menu registration and bird
 behavior in a simulated host. These checks do not establish in-game appearance.
 
@@ -49,6 +53,11 @@ task helper. It only patches a generated task helper in `build/kf-runtime`.
 
 ## Texture verification
 
+Follow the [GBW texture authoring procedure](Adding-a-bird.zh-CN.md#plumage)
+for UV layout, masks, final keys, outfit routing, mip encoding and live checks.
+Record [photographic and video references](MotionReferences.zh-CN.md#coverage)
+for each model and action before production.
+
 The source PNG names stay stable. See kingfisher/textures.py for the final
 suffixed names and shard 2 keys. The model, kit and metadata use these same
 IDs. The builder reads only the stock directory to choose the BC7 sRGB template
@@ -58,14 +67,16 @@ textures with zero replacements. Keep the game folder as the second argument
 when running that executable manually. The VISE plugin scans .dgtex at startup.
 After visible spawns, check-log requires the table swap, index, all twelve
 registrations, feathers and at least one body read per species. VISE limits per-key logging
-to its first 64 requests. Check both sexes visually at near and far distances.
+to its first 64 requests. Check both body variants at near and far distances.
+The nightjar uses its second body map for closed eyes.
 
-For alpha.8 to alpha.9, publish with `manage.py hot` and use **只重载观鸟模组**.
-The three Luau files are watched independently. No streams changed in this update.
+Alpha.10 requires the 18 versioned `_m10` motion dictionaries. Keep the 11 `_m08` entries intact. Follow the stream registration steps below before the targeted plugin reload. The three Luau files are watched independently.
 The ASI confirms the current pool before requesting the twelve GBW maps via
 `KingfisherPlumage.luau`. The script owns the texture references across ASI
 reloads. A disconnected provider cannot service new reads. `check-hot` checks
-the current ASI report and evidence of GBW reads from the current provider.
+the current ASI report for all twelve keys. It also requires a wing read
+and at least one body read per species from the current provider. Missing
+logs mean insufficient evidence, including when VISE limits detailed reads.
 Check the actual colours in game even if all twelve keys report ready.
 
 Use `python -B kingfisher/check_colors.py --game $game --mods $mods` to
@@ -94,12 +105,19 @@ with hard links such as NTFS. Keep the receipt. A changed installed file
 blocks removal and updates. Compare it to the original before restoring it.
 
 Run `python -B kingfisher/manage.py check-deps --runner D:\VODKA` to check the runner
-before building or to diagnose an existing installation. It checks the VODKA
+before building or to diagnose an existing installation. It checks the VODKA or native LMB
 executable, VISE bundle version and entry DLLs, target profile and native map,
 VFS, textures, Menu, Luau and the libraries imported by the perch map. It also
 checks the plugin, script and VFS directory settings, VFS switches and texture conflicts.
-Setup runs the same checks before building. Use `check-log` after a visible
-spawn to confirm VISE texture reads in the current session.
+Use `check` for an existing installation. After visible spawns, `check-log`
+matches the live runner PID to the latest GBW startup before accepting reads.
+
+Native LMB 0.9.1 uses `larp.exe` and `larp_runtime.dll` at the runner root.
+The VISE 1.1.0 texture provider checks `VISE_GAME_DIR` then `LARP_GAME_DIR`.
+The offline checker also reads LMB's `larp-game-dir.txt` because the launcher's
+environment may only exist in its child process. No stock-data junction is
+created for LMB. Pass `--game` to detect a conflicting pool. The loader
+directory, process path, log time and plugin PID must refer to one session.
 
 Run `python dist/Kingfisher/manage.py doctor --runner D:\VODKA --game "D:\Games\GTA VI"` to check a
 fresh runner. Add `--grid` if you plan to include the Progress tile.
@@ -108,14 +126,15 @@ A motion change needs new, disjoint dictionary names. Extend the revision list
 in `flock.py`, bump the motion suffix, and regenerate the three display hashes.
 Keep old generations on the receipt until all their readers are gone. The
 updater verifies ownership, stages new assets and publishes the ASI last.
-Use VISE VFS **Rescan mods/ & mods/stream/**. The global plugin reload can
-disconnect the open texture pool. Use **Grand Bird Watch → Reload GBW Only**
+Only new stream assets need **Rescan mods/ & mods/stream/** in VISE VFS.
+Confirm their registrations before switching the plugin. The global plugin
+reload can disconnect the open texture pool. Use **Grand Bird Watch → 只重载观鸟模组**
 for a targeted request when the running plugin supports it. The script
 watcher handles Luau. When a targeted update is unavailable, preserve the
 plugin. Use `hot-models` and `check-models` for a compatible model generation.
 The 24 lower-detail files under `06-lod/addon` sort before the mounted
 originals. Wait for natural eviction and rescan if any were busy.
-`check-hot` requires the same process, the new version, 11 animation
+`check-hot` requires the same process, the new version, 18 animation
 registrations, all 24 drawable bindings and the active texture provider.
 Inspect rendering and playback separately.
 Cached shared tables, texture pools and model definitions need a live binding
@@ -138,12 +157,16 @@ A matching installed table can be reused during an update without the cache.
 VISE 0.9.x still reads six merged loose files and an optional merged Progress
 dataset through VFS. These paths remain exclusive.
 
-## Offline Windows installer
+## Historical Windows installer
+
+This section documents archive contents for maintainers. Keep the existing
+runner on the hot update path above. The archive launcher can select legacy
+installation and migration modes and is unsuitable for live deployment.
 
 Publishers can turn a prepared local build into a self-contained offline ZIP.
 At packaging time, the builder verifies and applies the table deltas using
 its local cache, then bundles the resulting VFS files and their checksums.
-The end user needs VODKA and VISE for the game, and can launch the installer
+The end user needs VODKA or native LMB with VISE for the game, and can launch the installer
 without a build tool, network connection, or table cache.
 
 Download the [CPython 3.12.10 Windows embeddable package (64-bit)](https://www.python.org/downloads/release/python-31210/)
@@ -155,21 +178,19 @@ $version = (Get-Content -LiteralPath VERSION -Raw).Trim()
 python -B installer/build.py --python-embed $embed --output "dist/Grand-Bird-Watch-$version-local-setup.zip" --local-package dist/Kingfisher
 ```
 
-Keep archives outside the game directory. Use the hot updater for a running installation.
-Use `--no-grid` if you want to skip the Progress card on first install. When a
-Kingfisher receipt already exists, the launcher uses the normal update checks.
+Keep archives outside the game directory.
 
 Use `--launcher-only` to create a separate installer for an existing local build.
 The complete offline ZIP contains game-derived files for private use.
 
 ## Publishing
 
-For GitHub Releases, publish the source ZIP. Players build and install from it with
-`Setup.ps1`. The local `dist/Kingfisher` contains rebuilt data from the player's game.
+For GitHub Releases, publish the source ZIP. Players build from it with
+`Setup.ps1 -BuildOnly`. The local `dist/Kingfisher` contains rebuilt data from the player's game.
 Publish only the tracked source tree. Run the installer tests and review
 `git ls-files` before creating a source release. Exclude generated assets,
 archives, map coordinates, tools, photos, private recordings and local logs.
-Keep the two licensed XC excerpts and their attribution notes. The GPL
+Keep the five licensed XC excerpts and their attribution notes. The GPL
 license applies to project code. See [notices](../THIRD_PARTY.md) for
 separately licensed material.
 

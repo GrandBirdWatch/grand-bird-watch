@@ -6,6 +6,14 @@
 
 namespace game {
 inline vise_target_image_info_v1 image{};
+// Both VISE hosts expose the same 1.0.2.1 title span. Native LMB 0.9.1
+// appends its own sections. Never treat those sections as title data.
+inline constexpr uint64_t titleBytes = 0x0b06d000u;
+inline constexpr uint64_t lmb091Bytes = 0x0b545000u;
+inline bool supportedImage() {
+    return image.base_address && image.coff_timestamp == 0x6af783d4u &&
+           (image.image_size == titleBytes || image.image_size == lmb091Bytes);
+}
 inline vise_str_view_t view(const char *s) { return {s, std::strlen(s)}; }
 
 inline bool available(const char *feature) {
@@ -31,8 +39,7 @@ inline vise_status_t start(const vise_host_api_v1 *api, vise_plugin_info_v1 *inf
         (keyboard && (!api->register_key || !available("keyboard"))))
         return VISE_ERR_NOT_SUPPORTED;
     image.size = sizeof image;
-    if (api->target_image(api->ctx, &image) != VISE_OK || !image.base_address ||
-        image.coff_timestamp != 1794606036u || image.image_size != 184995840u)
+    if (api->target_image(api->ctx, &image) != VISE_OK || !supportedImage())
         return VISE_ERR_NOT_SUPPORTED;
 
     // VISE owns registrations, including rollback on a failed init.
@@ -54,7 +61,7 @@ inline void scriptWait(unsigned ms) {
     game::host->script_wait(game::host->ctx, ms);
 }
 inline void *getGameImage(size_t *bytes) {
-    *bytes = game::image.image_size;
+    *bytes = game::supportedImage() ? game::titleBytes : 0;
     return reinterpret_cast<void *>(game::image.base_address);
 }
 inline uint32_t getGameVersion() { return game::image.coff_timestamp; }
@@ -75,8 +82,8 @@ inline vise_handle_t hooks[96]{};
 inline int hookInstall(void *target, void *detour, void **original,
                        const void *expected, size_t length) {
     const auto rva = uintptr_t(target) - game::image.base_address;
-    if (rva >= game::image.image_size || !length || length > VISE_HOOK_MAX_EXPECTED_BYTES ||
-        length > game::image.image_size - rva)
+    if (!game::supportedImage() || rva >= game::titleBytes || !length ||
+        length > VISE_HOOK_MAX_EXPECTED_BYTES || length > game::titleBytes - rva)
         return 0;
     vise_hook_desc_v1 desc{sizeof desc, 0, rva, detour, original, static_cast<const uint8_t *>(expected), uint32_t(length), 0};
     int token = 0;

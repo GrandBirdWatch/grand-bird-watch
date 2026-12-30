@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "kingfisher"))
-from flock import EXTRA
+from flock import BLACKBIRD_ALARMS, BLACKBIRD_SONGS, BLACKBIRD_WALKS, EXTRA, motion_files
 import progress_card as grid
 
 POSTER = "docs/art/grand-bird-watch-poster-v3.png"
@@ -36,10 +36,25 @@ class Source(unittest.TestCase):
                           "preview/kingfisher-sing.wav", "call.inc"):
                 self.assertTrue((folder / asset).is_file(), asset)
 
-            for kind, source in [("song", "XC1180530"), ("alarm", "XC1136970")]:
+            clips = dict(zip(("song", "song-kunming", "song-songjiang", "song-minhang",
+                              "alarm", "alarm-b", "alarm-c"), BLACKBIRD_SONGS + BLACKBIRD_ALARMS, strict=True))
+            seen = set()
+            for kind, source in clips.items():
                 preview = (folder / f"preview/blackbird-{kind}.wav").read_bytes()
                 self.assertEqual(preview, (ROOT / f"kingfisher/runtime/{source}.wav").read_bytes())
-                self.assertIn(sha256(preview).hexdigest(), (folder / f"{source}.md").read_text("utf-8"))
+                credit = (folder / (source.split("-")[0]+".md")).read_text("utf-8")
+                self.assertIn(sha256(preview).hexdigest(), credit)
+                self.assertIn("Turdus mandarinus", credit)
+                self.assertNotIn(preview, seen)
+                seen.add(preview)
+
+    def test_blackbird_motion_generation(self):
+        current = motion_files()
+        previous = motion_files("_m08")
+        self.assertEqual(len(previous), 11)
+        self.assertEqual(len(set(current)), 9+len(BLACKBIRD_WALKS)+len(BLACKBIRD_SONGS))
+        self.assertFalse(set(previous) & set(current))
+        self.assertEqual(sum(n.endswith("_walk.zcd") for n in current), len(BLACKBIRD_WALKS))
 
     def test_sources(self):
         for p in (ROOT / "kingfisher").rglob("*.py"):
@@ -121,9 +136,11 @@ class Source(unittest.TestCase):
         for name in filter(None, paths):
             path = ROOT / name
             self.assertNotIn(Path(name).parts[0], ("build", "dist", ".venv", "output"))
-            if name in (POSTER, "kingfisher/runtime/XC1180530.wav", "kingfisher/runtime/XC1136970.wav", "kingfisher/runtime/XC815589.wav", "kingfisher/runtime/XC476785.wav", "kingfisher/runtime/XC758306.wav"):
+            if name in (POSTER, "kingfisher/runtime/XC815589.wav", "kingfisher/runtime/XC476785.wav", "kingfisher/runtime/XC758306.wav") or name in {
+                    f"kingfisher/runtime/{take}.wav" for take in BLACKBIRD_SONGS + BLACKBIRD_ALARMS}:
                 continue
-            self.assertIn(path.suffix, ("", ".cpp", ".h", ".py", ".ps1", ".luau", ".txt", ".md", ".yml", ".cmd", ".html"))
+            if name != "kingfisher/grid10/policy.hpp":
+                self.assertIn(path.suffix, ("", ".cpp", ".h", ".py", ".ps1", ".luau", ".txt", ".md", ".yml", ".cmd", ".html"))
             self.assertNotIn(b"\x00", path.read_bytes())
 
 

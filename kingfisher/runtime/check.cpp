@@ -56,9 +56,11 @@ int main(int argc,char**argv) {
     std::set<std::string> required{"gbw_kingfisher_prey.zdr","gbw_kingfisher_prey.ztyp",
         "gbw_blackbird_worm.zdr","gbw_blackbird_worm.ztyp"};
     std::map<unsigned,Motion> expected;
-    for(Motion m:{hunt,carry,eat,daySleep,nightCall,heronIdle,groundWalk,wormPull}) expected.emplace(m.dict,m);
+    for(Motion m:{hunt,carry,eat,daySleep,nightCall,heronIdle,wormPull}) expected.emplace(m.dict,m);
     for(const auto& bird:birds) expected.emplace(bird.display.dict,bird.display);
-    if(expected.size()!=11) return 3;
+    for(const auto& take:walkTakes) expected.emplace(take.clip.dict,take.clip);
+    for(Motion m:songClips) expected.emplace(m.dict,m);
+    if(expected.size()!=9+std::size(walkTakes)+std::size(songClips)) return 3;
     for(auto &e:index.snapshot_entries()) {
         if(auto found=layers.find(e.stem+".zdd");e.ext=="zdd" && found!=layers.end()) {
             if(fs::path(std::u8string(e.local_utf8_path.begin(),e.local_utf8_path.end())).lexically_normal()!=found->second ||

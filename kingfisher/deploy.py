@@ -6,6 +6,7 @@ installation. Uninstall only removes byte-identical files recorded at install.
 import argparse
 import hashlib
 from pathlib import Path
+import re
 import shutil
 import struct
 from flock import EXTRA
@@ -94,7 +95,7 @@ def texture_session(lines):
 
 def verify_pool(lines):
     require(lines and not any("standby" in line or "unloaded cleanly" in line or
-                              "hook not active" in line for line in lines),
+                              "hook not active" in line or "doing nothing:" in line for line in lines),
             "Texture provider inactive. Global plugin reload may have disconnected the texture pool.")
     for marker in ("swapped the chunk table of ", "served the keys of "):
         require(any(marker + STORE in line for line in lines),
@@ -103,7 +104,27 @@ def verify_pool(lines):
         require(any(f"adding {key:016x} " in line for line in lines), f"Missing texture registration: {role}")
 
 
-def verify_loader(mods, live=False):
+def verify_species_reads(current):
+    """Require evidence per bird. One outfit can use either body map."""
+    seen = set()
+    for line in current:
+        match = re.search(r"\bread ([0-9a-f]{16}): bytes (\d+)-(\d+)\b", line)
+        if match and int(match[3]) > int(match[2]):
+            seen.add(int(match[1], 16))
+    reads = {role for role, key in TARGET_ALBEDOS.items() if key in seen}
+    print(f"VISE session: texture reads logged for {len(reads)}/{len(TARGET_ALBEDOS)} GBW maps")
+    require(reads, "No current GBW texture reads logged by VISE")
+    missing = []
+    for prefix in [""] + [b.code + "_" for b in EXTRA]:
+        label = prefix or "kingfisher_"
+        if not {prefix + "body", prefix + "body_female"} & reads:
+            missing.append(label + "body (either outfit)")
+        if prefix + "feather" not in reads:
+            missing.append(label + "feather")
+    require(not missing, "No current texture read evidence for " + ", ".join(missing))
+
+
+def verify_loader(mods):
     root = mods.parent
     require(not (root/"plugins/texswap.asi").exists(), "Use only vise-textures.asi, disable texswap.asi")
     for prefix in ("g", "rpf"):
@@ -116,20 +137,6 @@ def verify_loader(mods, live=False):
         if len(header) == 24 and header.startswith(b"DGTX"):
             require(struct.unpack_from("<Q", header, 16)[0] not in TARGET_ALBEDOS.values(),
                     f"Another mod uses a Kingfisher texture key: {file}")
-    if not live:
-        return
-    log = (root/"vise.log").read_text(encoding="utf8", errors="replace").lower()
-    session = log.rsplit("vise_core bootstrap started", 1)[-1]
-    lines = texture_session(session.splitlines())
-    verify_pool(lines)
-    reads = []
-    for role, key in TARGET_ALBEDOS.items():
-        if any(f"read {key:016x}:" in line for line in lines):
-            reads.append(role)
-    for prefix in [""] + [b.code + "_" for b in EXTRA]:
-        require(prefix + "feather" in reads and any(r.startswith(prefix + "body") for r in reads),
-                f"Waiting for a visible {prefix or 'kingfisher'} bird. Texture reads so far: {reads}")
-    print("PASS VISE texture reads:", ", ".join(reads))
 
 
 if __name__ == "__main__":

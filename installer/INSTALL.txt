@@ -1,8 +1,8 @@
 Grand Bird Watch for GTA VI (Windows x64)
 
-Extract the entire ZIP outside the game. Close the game and VODKA, then run
-Install Grand Bird Watch.cmd. If asked, paste the folder containing vodka.exe and
-the original GTA VI folder. The Progress card is enabled on first install.
+Extract the entire ZIP outside the game. Select the runtime folder containing
+vodka.exe or native LMB 0.9.1 larp.exe. The VISE entry DLL belongs beside the
+executable. The Progress card is enabled on first install.
 Dependencies and conflicts are checked before any files are installed.
 The complete offline ZIP includes the verified mod files and needs no
 separate download, local cache, compiler or Python installation.
@@ -13,14 +13,17 @@ location with --package. Keep complete ZIPs with game-derived files private.
 Install Grand Bird Watch.cmd --runner "D:\VODKA" --game "D:\Games\GTA VI"
 Install Grand Bird Watch.cmd check-deps --runner "D:\VODKA"
 Install Grand Bird Watch.cmd check --runner "D:\VODKA"
-Install Grand Bird Watch.cmd remove --runner "D:\VODKA"
+Install Grand Bird Watch.cmd hot --runner "D:\LMB"
+Install Grand Bird Watch.cmd check-hot --runner "D:\LMB"
 
 The optional --no-grid switch skips the Progress card for a fresh install.
-With an existing receipt, the installer updates supported files in place
-and keeps the installed grid selection. Close the game before removal.
+With an existing receipt, the installer stages supported hot updates and
+keeps the installed grid selection. Use the dedicated GBW reload and confirm
+with check-hot. An unsupported transition leaves the previous version intact.
 
-The game folders are read-only. A data/ttdb junction in the runner can point
-to the game's texture data. The installer writes to the external runner only.
+The game folders are read-only. VODKA may use a data/ttdb junction for reads.
+Native LMB uses its configured game directory. The installer writes only to
+the external runner.
 
 Source and usage notes
 https://github.com/GrandBirdWatch/grand-bird-watch

@@ -5,18 +5,18 @@
 #include <cstdint>
 
 namespace kf {
+struct Recording {const int16_t* pcm; unsigned bytes; const char* name{};};
 #include "call.inc"
 enum class Voice { Call, Sing, Nightjar, Blackbird, Alarm };
-struct Recording {const int16_t* pcm; unsigned bytes;};
 static_assert(callEnds[3]*2==sizeof(callPcm));
-constexpr Recording recording(Voice voice,unsigned notes=3) {
-    if(voice==Voice::Blackbird) return {blackbirdPcm,sizeof(blackbirdPcm)};
-    if(voice==Voice::Alarm) return {alarmPcm,sizeof(alarmPcm)};
+constexpr Recording recording(Voice voice,unsigned notes=3,unsigned take=0) {
+    if(voice==Voice::Blackbird) return songTakes[take];
+    if(voice==Voice::Alarm) return alarmTakes[take];
     if(voice==Voice::Nightjar) return {nightjarPcm,sizeof(nightjarPcm)};
     return voice==Voice::Call?Recording{callPcm,2*callEnds[std::clamp(notes,2u,4u)-1]}:Recording{singPcm,sizeof(singPcm)};
 }
-constexpr unsigned duration(Voice voice,unsigned notes=3) {
-    return recording(voice,notes).bytes*1000u/(2*callRate);
+constexpr unsigned duration(Voice voice,unsigned notes=3,unsigned take=0) {
+    return recording(voice,notes,take).bytes*1000u/(2*callRate);
 }
 
 // One shared voice prevents a flock from stacking high-frequency whistles.
@@ -102,12 +102,12 @@ struct CallPlayer {
         voice->Stop();
         voice->FlushSourceBuffers();
     }
-    bool play(CallMix mix,Voice kind=Voice::Call,unsigned notes=3) {
+    bool play(CallMix mix,Voice kind=Voice::Call,unsigned notes=3,unsigned take=0) {
         if(!voice && !open()) return false;
         stop();
         XAUDIO2_BUFFER b{};
         b.Flags=XAUDIO2_END_OF_STREAM;
-        const auto clip=recording(kind,notes);
+        const auto clip=recording(kind,notes,take);
         b.AudioBytes=clip.bytes;
         b.pAudioData=reinterpret_cast<const BYTE*>(clip.pcm);
         if(!move(mix) || FAILED(voice->SubmitSourceBuffer(&b)) || FAILED(voice->Start())) {

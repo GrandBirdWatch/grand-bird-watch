@@ -26,6 +26,7 @@ function Invoke-BirdBuildTool {
     if ($LASTEXITCODE -ne 0) {throw "$Program failed, status $LASTEXITCODE"}
 }
 Invoke-BirdBuildTool python @("-B", "$PSScriptRoot/manage.py", "paths", "--game", $Game, "--package", $Output)
+Invoke-BirdBuildTool python @("-B", "$root/tests/regression.py")
 New-Item -ItemType Directory -Path $work -Force | Out-Null
 Invoke-BirdBuildTool $Zig @("c++", "-std=c++20", "-O1", "-I", "$vise\plugins\vise-vfs\src",
     "-I", "$vise\core\include", "-I", "$vise\sdk\include", "-I", "$vise/plugins/vise-textures/src",

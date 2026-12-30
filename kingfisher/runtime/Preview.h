@@ -48,24 +48,49 @@ static float clipMillis(Entity e,Motion clip,U elapsed) {
     const float actual=phase*clip.ms;
     return phase>0 && phase<=1 && std::abs(actual-elapsed)<150.f?actual:float(elapsed);
 }
-static constexpr float walkLength=walkPath[std::size(walkPath)-1]*species[2].scale;
-static_assert(walkLength>0 && (std::size(walkPath)-1)*1000==60*groundWalk.ms);
-static float walkDistance(float elapsed) {
-    const float phase=std::clamp(elapsed*.06f,0.f,float(std::size(walkPath)-1));
-    const U i=std::min(U(phase),U(std::size(walkPath)-2));
-    return (walkPath[i]+(phase-i)*(walkPath[i+1]-walkPath[i]))*species[2].scale;
+// Draw once per action. All variants play before the next shuffle, with
+// no immediate repeat at the boundary between two shuffles.
+template<size_t N> struct TakeOrder {
+    static_assert(N>=2);
+    std::array<U,N> order{};
+    U cursor=N,last=~0u;
+    U draw(std::minstd_rand& rng) {
+        if(cursor==N) {
+            for(U i=0;i<N;++i) order[i]=i;
+            std::shuffle(order.begin(),order.end(),rng);
+            if(order.front()==last) std::swap(order[0],order[std::uniform_int_distribution<U>(1,N-1)(rng)]);
+            cursor=0;
+        }
+        return last=order[cursor++];
+    }
+};
+static const WalkTake* walkTake(Motion m) {
+    for(const auto& w:walkTakes) if(clips::same(w.clip,m)) return &w;
+    return nullptr;
+}
+static U songIndex(Motion m) {
+    for(U i=0;i<std::size(songClips);++i) if(clips::same(songClips[i],m)) return i;
+    return ~0u;
+}
+static float walkDistance(float elapsed,const WalkTake& w) {
+    const float phase=std::clamp(elapsed*.06f,0.f,float(w.frames-1));
+    const U i=std::min(U(phase),w.frames-2);
+    return (w.metres[i]+(phase-i)*(w.metres[i+1]-w.metres[i]))*species[2].scale;
 }
 // Sample once per route, then interpolate by travelled distance, never
-// elapsed time. Height stays fixed through all three watch intervals.
+// elapsed time. Height stays fixed through every watch interval.
 struct WalkSurface {
     static constexpr U segments=8;
+    const WalkTake* take=&walkTakes[0];
+    float length() const {return take->metres[take->frames-1]*species[2].scale;}
     float rise[segments+1]{};
     static V point(V base,float yaw,float distance,float dz=0) {
         return Site{base,{-std::sin(yaw),std::cos(yaw),0}}.point(0,distance,dz);
     }
-    bool probe(V base,float yaw) {
+    bool probe(V base,float yaw,const WalkTake& w) {
+        take=&w;
         for(U i=0;i<=segments;++i) {
-            V p=point(base,yaw,walkLength*i/segments,.30f);
+            V p=point(base,yaw,length()*i/segments,.30f);
             alignas(16) V normal{};
             float z=NAN;
             if(!invoke<bool>(N::MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD,p,&z,&normal) ||
@@ -76,13 +101,15 @@ struct WalkSurface {
         return true;
     }
     V at(V base,float yaw,float elapsed) const {
-        const float d=walkDistance(elapsed);
-        const float u=d*segments/walkLength;
+        const float d=walkDistance(elapsed,*take);
+        const float u=d*segments/length();
         const U i=std::min(U(u),segments-1);
         return point(base,yaw,d,rise[i]+(u-i)*(rise[i+1]-rise[i]));
     }
 };
 struct Preview {
+    TakeOrder<std::size(walkTakes)> walks{};
+    TakeOrder<std::size(songClips)> songs{};
     enum State {Empty,Queued,Loading,Starting,Playing,Held,Failed,Retiring} state{};
     U ticket{},since{},group{},variant{},poseSamples{};
     Motion clip{};
@@ -143,12 +170,15 @@ struct Preview {
     void message(const char* text) {
         const char* label=still?"固定站姿":overrideClip.dict==daySleep.dict?"夜鹰闭眼睡觉":
                           overrideClip.dict==nightCall.dict?"夜鹰张嘴鸣叫":
-                          overrideClip.dict==groundWalk.dict?"乌鸫快走急停":
+                          walkTake(overrideClip)?"乌鸫快走急停":
                           overrideClip.dict==wormPull.dict?"乌鸫拔出并吞下蚯蚓":
                           overrideClip.dict==heronIdle.dict?"夜鹭静立观望":
                           overrideClip.dict?previewMenu::displays[kind]:
                           group==previewMenu::count?previewMenu::fishing[variant]:previewMenu::names[group];
-        if(still || overrideClip.dict || group==previewMenu::count)
+        if(!still && kind==2 && (walkTake(overrideClip) || songIndex(overrideClip)!=~0u))
+            std::snprintf(info,sizeof info,"%s %u · %.2f 秒 · %s",label,
+                          1+(walkTake(overrideClip)?walks.last:songs.last),overrideClip.ms*.001f,text);
+        else if(still || overrideClip.dict || group==previewMenu::count)
             std::snprintf(info,sizeof info,"%s · %s",label,text);
         else std::snprintf(info,sizeof info,"%s %u · %s",label,variant+1,text);
         motionStatus(info,kind,clip);
@@ -196,15 +226,16 @@ struct Preview {
         flatStance=index==2 && ground;
         state=Queued;message("正在生成");
     }
-    bool request(U index,U cmd,bool inherit) {
+    bool request(U index,U cmd,bool inherit,std::minstd_rand& rng) {
         // Controller has retired all manual entities and async tasks.
         if(previewEntity.valid() || clip.dict || state!=Empty) return false;
         still=false;
         kind=index;
-        overrideClip=((index==1 && (cmd&StrikePreview)) || (index==2 && (cmd&SongPreview)) ||
+        overrideClip=index==2 && (cmd&SongPreview)?songClips[songs.draw(rng)]:
+                     ((index==1 && (cmd&StrikePreview)) ||
                       (index==3 && (cmd&WingPreview)))?species[index].display:
                      index==1 && (cmd&WatchPreview)?heronIdle:
-                     index==2 && (cmd&WalkPreview)?groundWalk:
+                     index==2 && (cmd&WalkPreview)?walkTakes[walks.draw(rng)].clip:
                      index==2 && (cmd&PullPreview)?wormPull:
                      index!=3?Motion{}:(cmd&SleepPreview)?daySleep:(cmd&CallPreview)?nightCall:Motion{};
         const U selected=previewMenu::selection.load();
@@ -259,10 +290,10 @@ struct Preview {
         const float offset=(kind || fixed)?previewMenu::angles[previewMenu::angle.load()]:0.f;
         // Keep the origin of the sampled path separate from the live anchor.
         // A new action must inherit the current footing even during a stride.
-        const bool walking=!fixed && clip.dict==groundWalk.dict && state!=Held && state!=Failed;
+        const auto* walking=!fixed && state!=Held && state!=Failed?walkTake(clip):nullptr;
         if(walking && !std::isfinite(routeYaw)) {
             walkOrigin=at;routeYaw=heading+offset;
-            if(!route.probe(walkOrigin,routeYaw)) {
+            if(!route.probe(walkOrigin,routeYaw,*walking)) {
                 state=Failed;message("请选择平坦地面");release();return;
             }
         }

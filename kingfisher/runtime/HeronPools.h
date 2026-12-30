@@ -132,8 +132,7 @@ struct HeronPools {
             memRead(reinterpret_cast<void*>(p),&out,sizeof out);
     }
     static Ptr current() {
-        if(!game::image.base_address || game::image.image_size!=184995840 ||
-           getGameVersion()!=1794606036u) return 0;
+        if(!game::supportedImage()) return 0;
         Ptr root{};
         return get(game::image.base_address+registry,root)?root:0;
     }

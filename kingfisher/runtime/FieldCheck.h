@@ -34,7 +34,9 @@ struct FieldCheck {
             if(now-start<5000 || !heronPools.verified || p.state!=Preview::Empty) return 0;
         } else {
             const auto& test=cases[index];
-            if(p.state==Preview::Playing && clips::same(p.clip,test.clip) && matchesBird(previewEntity,test.kind)) {
+            const bool selected=test.command==WalkPreview?walkTake(p.clip)!=nullptr:
+                                test.command==SongPreview?songIndex(p.clip)!=~0u:clips::same(p.clip,test.clip);
+            if(p.state==Preview::Playing && selected && matchesBird(previewEntity,test.kind)) {
                 ++observed;
                 if(!seen) {
                     Visibility visibility(previewEntity);
@@ -46,11 +48,12 @@ struct FieldCheck {
                 if(test.command==PullPreview) grip|=c.wormOwner==previewEntity && c.wormShown && bait(c.worm,earthworm);
                 if(test.command==CallPreview) sound|=c.song.test && c.song.playing;
                 if(test.kind==2 && test.command==SongPreview)
-                    sound|=c.thrush.test && c.thrush.playing && c.thrush.voice==Voice::Blackbird;
+                    sound|=c.thrush.test && c.thrush.playing && c.thrush.voice==Voice::Blackbird &&
+                           c.thrush.take==songIndex(p.clip);
             }
             if(p.state!=Preview::Held && p.state!=Preview::Failed && now-start<30000) return 0;
             const bool ok=p.state==Preview::Held && seen && observed>=2 && (test.kind!=3 || outfit) &&
-                (test.command!=WalkPreview || std::abs(distance-walkPath[std::size(walkPath)-1]*species[2].scale)<.025f) &&
+                (test.command!=WalkPreview || std::abs(distance-p.route.length())<.025f) &&
                 (test.command!=PullPreview || (grip && c.wormOwner==previewEntity && !c.wormShown)) &&
                 (test.command!=CallPreview || sound) && (test.kind!=2 || test.command!=SongPreview || sound);
             char line[180];

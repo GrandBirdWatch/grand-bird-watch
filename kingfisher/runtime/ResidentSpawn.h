@@ -99,7 +99,7 @@ void react(Resident& b,V p,float d,bool night,U now) {
     const bool hurt=invoke<bool>(N::PED::IS_PED_RAGDOLL,b.e);
     if(danger || flee || hurt) {
         b.flight.stop(b.e);interrupt(b);
-        if(b.kind==2 && !hurt) thrush.start(b.e,pos(b.e),now,Voice::Alarm);
+        if(b.kind==2 && !hurt) playAlarm(b.e,pos(b.e),now,false);
         b.anchored=false;
         if(danger && !flee && !hurt) {
             const auto at=pos(b.e);

@@ -8,14 +8,25 @@ from scipy.signal import butter, sosfiltfilt
 from scipy.spatial.transform import Rotation
 
 from blackbird_walk import ground_pose
+from flock import BLACKBIRD_SONGS
 from dive import rotate
 from sculpt import smooth
 
 
-def phrasing(t):
-    with wave.open(str(Path(__file__).resolve().parents[1] / 'runtime/XC1180530.wav')) as wav:
-        if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(), wav.getnframes()) != (1, 2, 48000, 235200):
-            raise ValueError('Expected the continuous Shanghai blackbird song')
+def song_path(take):
+    return str(Path(__file__).resolve().parents[1] / 'runtime' / (take + '.wav'))
+
+
+def intervals(take):
+    with wave.open(song_path(take)) as wav:
+        frames, extra = divmod(wav.getnframes(), 800)
+        if extra or not frames or (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, 48000):
+            raise ValueError(f'Expected 48 kHz mono with complete 60 Hz intervals for {take}')
+        return frames
+
+
+def phrasing(t, take=BLACKBIRD_SONGS[0]):
+    with wave.open(song_path(take)) as wav:
         pcm = np.frombuffer(wav.readframes(wav.getnframes()), '<i2').astype(float)
     # Isolate the whistled notes for analysis only. Playback keeps the
     # background and tone of the unfiltered field recording.
@@ -30,14 +41,15 @@ def phrasing(t):
     return (np.interp(t * len(env) + .5, x, y, left=0., right=0.) for y in (gape, breath))
 
 
-def animate(model, q, t):
+def animate(model, q, t, take=BLACKBIRD_SONGS[0]):
     # Gape range and lifted posture from Larske's Turdus merula singing
-    # footage (2.15–3.75 s). Timing follows T. mandarinus XC1180530.
-    seconds = t * 4.9
-    rise = smooth(0., .25, seconds) * smooth(4.90, 4.54, seconds)
-    gape, breath = phrasing(t)
+    # footage (2.15–3.75 s). Time each take against its own T. mandarinus recording.
+    duration = intervals(take) / 60.
+    seconds = t * duration
+    rise = smooth(0., .25, seconds) * smooth(duration, duration - .36, seconds)
+    gape, breath = phrasing(t, take)
     bones = {node['name']: i for i, node in enumerate(model.g['nodes'])}
-    q = ground_pose(model, q, t, 4.9)
+    q = ground_pose(model, q, t, duration)
     tilt = (14. + 8. * breath + 1.8 * gape) * rise
     for name, weight in [('Spine1', .09), ('Neck0', .17), ('Neck2', .25), ('Head', .49)]:
         rotate(model, q, bones['SKEL_' + name], -tilt * weight)

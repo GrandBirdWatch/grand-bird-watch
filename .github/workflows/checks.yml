@@ -12,4 +12,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -B -m unittest discover -s tests -v
+      - run: 'python -B -m pip install --only-binary=:all: -r requirements.txt'
+      - run: ./kingfisher/Prepare-ViseSource.ps1
+        shell: pwsh
+      - run: python -B tests/regression.py

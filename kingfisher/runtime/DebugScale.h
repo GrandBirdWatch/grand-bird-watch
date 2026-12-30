@@ -14,7 +14,7 @@ struct DebugScale {
     }
     static Ptr field() {
         const Ptr base=game::image.base_address;
-        if(!base || game::image.image_size!=184995840 || getGameVersion()!=1794606036u ||
+        if(!game::supportedImage() ||
            read<U>(base+table+4)!=10007 || read<U>(base+pool+8)!=8) return 0;
         const Ptr bucket=base+table+8+(model%10007)*88;
         const U count=read<U>(bucket+4);

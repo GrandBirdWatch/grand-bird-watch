@@ -1,4 +1,4 @@
-# Read-only sampling of one VODKA process. Send output to Export-Csv in the
+# Read-only sampling of one VODKA or native LMB process. Send output to Export-Csv in the
 # workspace if needed. Never launch anything or change the runner.
 [CmdletBinding()]
 param(
@@ -8,10 +8,13 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $directory = (Resolve-Path -LiteralPath $Runner).ProviderPath
-$target = Join-Path $directory 'vodka.exe'
-$running = @(Get-Process -Name vodka -ErrorAction SilentlyContinue |
+$targets = @('vodka.exe','larp.exe' | ForEach-Object { Join-Path $directory $_ } |
+    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+if ($targets.Count -ne 1) { throw 'Select one VODKA or LMB runner directory.' }
+$target = $targets[0]
+$running = @(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($target)) -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -eq $target })
-if ($running.Count -ne 1) { throw 'Expected one live VODKA process for this runner.' }
+if ($running.Count -ne 1) { throw "Expected one live process for $target." }
 $session = $running[0]
 $processId = $session.Id
 $log = Get-Item -LiteralPath (Join-Path $directory 'vise.log')
@@ -29,7 +32,7 @@ try {
         $memory = @(Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory |
             Where-Object { $_.Name -like "pid_${processId}_luid_*" })
         if ($session.HasExited) { break }
-        if (!$memory.Count) { throw 'No WDDM counters for this VODKA process.' }
+        if (!$memory.Count) { throw "No WDDM counters for $target." }
         $lines = ($partial + $reader.ReadToEnd()) -split "\n"
         $partial = $lines[-1]
         $latest = $null

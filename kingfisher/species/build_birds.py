@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)] + [str(HERE.parent / d) for d in ('model', 'motion', 'runtime')]
 
 import blackbird
+import blackbird_song
 import blackbird_walk
 import heron_rig
 import nightheron
@@ -23,7 +24,7 @@ from check_motion import verify_clips
 from build_model import MODELS, GEOMETRY, NAMES
 from dive import clip
 from drawable_skin import nested_skin, write_skin
-from flock import EXTRA
+from flock import BLACKBIRD_SONGS, BLACKBIRD_WALKS, EXTRA, walk_suffix
 from native_bird import bounds, fragment, transfer, verify_drawable
 from nested_lod import fit_nested, finish_low, face_details
 from rig import global_pose, inverse_bind, pose
@@ -60,10 +61,10 @@ def paint(source, design, bird, out, donor=DONOR):
     return png
 
 
-def checked_pose(model, code, animate, frames, sleeping=False):
+def checked_pose(model, code, animate, frames, sleeping=False, **options):
     base = clip(model, 'perch', np.array([0.]), [89, 176])
     rest = np.repeat(base, frames, axis=0)
-    q = animate(model, rest, np.linspace(0., 1., frames))
+    q = animate(model, rest, np.linspace(0., 1., frames), **options)
     # Ground clips always meet at the same flat stance. A frozen preview
     # holds the last sample indefinitely, including its toe rotations.
     if code == 'blackbird':
@@ -87,13 +88,44 @@ def checked_pose(model, code, animate, frames, sleeping=False):
     return q, world
 
 
+def blackbird_variations(model, species, stream, jobs):
+    """One physical path per clip. Pair each bill movement with its own audio."""
+    lines = ['struct WalkTake { Motion clip; const float* metres; unsigned frames; };\n']
+    walks = []
+    for i, pattern in enumerate(BLACKBIRD_WALKS):
+        last, runs = blackbird_walk.PATTERNS[pattern]
+        q, _ = checked_pose(model, species.code, blackbird_walk.walk, last+1, pattern=pattern)
+        name = species.motion + walk_suffix(pattern)
+        jobs[name] = (species.drawable_source, model, q)
+        info = emit_clip(model, stream, name, 'walk', q, 0.)
+        distance = blackbird_walk.travel(np.linspace(0., 1., last+1), pattern) * sum(r[3] for r in runs)
+        if (not np.isfinite(distance).all() or abs(distance[0]) > 1e-8 or np.any(np.diff(distance) < -1e-8)
+                or info[2]*60 != last*1000):
+            raise ValueError(f'Invalid path for {name}')
+        key = 'walkPath' + (str(i) if i else '')
+        lines.append(f'constexpr float {key}[]={{' + ','.join(f'{x:.8f}f' for x in distance) + '};\n')
+        walks.append(('{{0x%08Xu,0x%08Xu,%u},' % info) + f'{key},std::size({key})}}')
+    lines.append('constexpr WalkTake walkTakes[]={' + ',\n'.join(walks) + '};\n')
+    lines.append('constexpr Motion groundWalk=walkTakes[0].clip;\n')
+    songs = [(species.dictionary, 0x17D82A47, species.duration_ms)]
+    for take in BLACKBIRD_SONGS[1:]:
+        frames = 1 + blackbird_song.intervals(take)
+        q, _ = checked_pose(model, species.code, blackbird_song.animate, frames, take=take)
+        name = species.motion + '_' + take.lower()
+        jobs[name] = (species.drawable_source, model, q)
+        songs.append(emit_clip(model, stream, name, 'display', q, 0.))
+    lines.append('constexpr Motion songClips[]={' +
+                 ','.join('{0x%08Xu,0x%08Xu,%u}' % info for info in songs) + '};\n')
+    return lines
+
+
 def field_clips(model, species, stream, header, jobs):
+    lines = []
     if species.code == 'nightheron':
         actions = [('heronIdle', nightheron.idle, nightheron.IDLE_SECONDS)]
     else:
-        actions = [('groundWalk', blackbird_walk.walk, blackbird_walk.WALK_SECONDS),
-                   ('wormPull', blackbird.pull, blackbird.PULL_SECONDS)]
-    lines = []
+        lines = blackbird_variations(model, species, stream, jobs)
+        actions = [('wormPull', blackbird.pull, blackbird.PULL_SECONDS)]
     for key, action, seconds in actions:
         frames = 1 + round(seconds * 60)
         q, world = checked_pose(model, species.code, action, frames)
@@ -101,11 +133,6 @@ def field_clips(model, species, stream, header, jobs):
         jobs[dictionary] = (species.drawable_source, model, q)
         info = emit_clip(model, stream, dictionary, action.__name__, q, 0.)
         lines.append('constexpr Motion %s{0x%08Xu,0x%08Xu,%u};\n' % (key, *info))
-        if key == 'groundWalk':
-            distance = blackbird_walk.travel(np.linspace(0., 1., frames)) * blackbird_walk.WALK_METRES
-            if np.any(np.diff(distance)<-1e-8) or abs(distance[0])>1e-8:
-                raise ValueError('Walk must progress forward')
-            lines.append('constexpr float walkPath[]={' + ','.join(f'{x:.8f}f' for x in distance) + '};\n')
         if key == 'wormPull':
             mats = world[:, model.g['skins'][0]['joints']] @ inverse_bind(model)
             body = next(a for piece, a, _ in model.parts() if piece == 'body')

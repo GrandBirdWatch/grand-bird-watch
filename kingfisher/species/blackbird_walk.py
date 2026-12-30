@@ -20,6 +20,50 @@ _RUNS = ((12, 54, 6, .200), (116, 164, 7, .236), (234, 270, 5, .164))
 _STANCE = (-.006, -.016)
 WALK_METRES = sum(run[3] for run in _RUNS)
 
+# End frame, then (push, plant, steps, metres) for each bout. Only switch
+# clips on the common two-foot stance. Coordinates are at model scale.
+PATTERNS = {
+    '': (300, _RUNS),
+    'dash': (96, ((11, 41, 4, .123),)),                       # F481–495
+    'watch': (207, ((13, 67, 7, .232),)),                    # F628–649, watch to F696
+    'double': (150, ((11, 46, 5, .158), (78, 104, 4, .113))),
+    'search': (276, ((12, 74, 8, .265), (183, 220, 5, .158))),  # F114–139, F705–713
+}
+
+
+def _observations(pattern):
+    # Measured behaviour: settle before pushing off, brake low, then lift
+    # the head. Gaze turns occur between fixations on planted feet.
+    end, runs = PATTERNS[pattern]
+    poses = [(0, 0, 0, 0, 0, 0, 0)]
+    for i, (start, plant, _, _) in enumerate(runs):
+        side = -1 if (pattern in ('dash', 'double')) ^ bool(i) else 1
+        down = pattern == 'search' and i == 1
+        poses.extend([
+            (start-9, 4, 10, 5, 4, -2*side, 0),
+            (start, 34, 70, 17, 35, 0, 0),
+            ((start+plant)//2, 40 if down else 35, 94 if down else 73,
+             51 if down else 19, 41 if down else 37, 2*side, -side),
+            (plant, 33, 67, 14, 34, 0, 0),
+            (plant+5, 17, 28, -3, 21, 7*side, side),
+            (plant+10, 8, 10, -9, 10, 14*side, 2*side),
+        ])
+    poses.extend({
+        'dash': [(60, 9, 13, -6, 10, -15, -2), (65, 10, 17, -3, 9, 6, 1),
+                 (83, 9, 15, -4, 9, 6, 1)],
+        'watch': [(96, 8, 11, -7, 10, 14, 2), (102, 10, 16, -3, 12, -11, -2),
+                  (137, 10, 16, -3, 11, -11, -2), (143, 7, 10, -8, 9, 4, 0),
+                  (192, 7, 9, -9, 9, 4, 0)],
+        'double': [(59, 9, 12, -7, 10, -14, -2), (127, 10, 12, -7, 11, 14, 2),
+                   (133, 13, 23, 2, 12, -6, -1), (140, 13, 23, 2, 12, -6, -1)],
+        'search': [(100, 9, 12, -6, 11, 14, 2), (105, 14, 23, 2, 14, -18, -3),
+                   (133, 14, 23, 2, 14, -18, -3), (139, 11, 15, -4, 11, 9, 1),
+                   (166, 10, 15, -4, 11, 9, 1), (245, 10, 15, -4, 10, -13, -2),
+                   (251, 11, 18, -2, 10, 8, 1), (263, 11, 18, -2, 10, 8, 1)],
+    }[pattern])
+    poses.append((end, 0, 0, 0, 0, 0, 0))
+    return np.array(sorted(poses))
+
 
 def _progress(f, start, end, count):
     # Linear speed ramp over one step at either end. Clamping before
@@ -30,11 +74,12 @@ def _progress(f, start, end, count):
                              s - .5)) / (count - 1.)
 
 
-def travel(t):
+def travel(t, pattern=''):
     """Normalized root progress with independent acceleration and braking."""
-    f = np.asarray(t) * (WALK_SECONDS * 60)
+    end_frame, runs = PATTERNS[pattern]
+    f = np.asarray(t) * end_frame
     return sum(length * _progress(f, start, end, count)
-               for start, end, count, length in _RUNS) / WALK_METRES
+               for start, end, count, length in runs) / sum(run[3] for run in runs)
 
 
 def _unit(v):
@@ -47,7 +92,7 @@ def _align(start, end):
     return Rotation.from_quat(np.column_stack((np.cross(a, b), 1. + b @ a)))
 
 
-def _foot_path(f, side):
+def _foot_path(f, side, runs=_RUNS):
     # A planted foot has a constant world position. The next swing places
     # it ahead by half its coming support interval. End each bout with both
     # feet back under the pelvis before the head comes up.
@@ -55,7 +100,7 @@ def _foot_path(f, side):
     lift = np.zeros_like(f)
     pitch = np.zeros_like(f)
     first = 0
-    for start, end, count, length in _RUNS:
+    for start, end, count, length in runs:
         beats = np.linspace(start, end, count + 1)
         roots = length * _progress(beats, start, end, count)
         plants = np.r_[.5 * (roots[1:-2] + roots[2:-1]), length, length]
@@ -110,7 +155,7 @@ def _step(q, rest, bind, thigh, path):
     q[:, foot] = (lower.inv() * toes).as_quat()
 
 
-def ground_pose(model, q, t, seconds, stepping=False):
+def ground_pose(model, q, t, seconds, stepping=False, runs=_RUNS):
     """Plant both feet on the same plane even at the entry and held frames."""
     result = q.copy()
     end = seconds * 60.
@@ -119,7 +164,7 @@ def ground_pose(model, q, t, seconds, stepping=False):
     rotations = pose(model)[1]
     bind = global_pose(model, rotations[None])[0]
     for side, thigh in enumerate((5, 20)):
-        dz, lift, pitch = _foot_path(f, side) if stepping else (np.zeros_like(f),) * 3
+        dz, lift, pitch = _foot_path(f, side, runs) if stepping else (np.zeros_like(f),) * 3
         _step(result, rest, bind, thigh, (dz + _STANCE[side], lift, pitch))
         toes = slice(thigh + 5, thigh + 15)
         result[:, toes] = rotations[toes]
@@ -127,17 +172,18 @@ def ground_pose(model, q, t, seconds, stepping=False):
     return result
 
 
-def walk(model, q, t):
-    """Three short dashes with stationary, flat-footed visual checks."""
-    result = ground_pose(model, q, t, WALK_SECONDS, stepping=True)
-    f = np.asarray(t) * (WALK_SECONDS * 60)
+def walk(model, q, t, pattern=''):
+    """Complete bouts with a common flat entry and exit."""
+    end_frame, runs = PATTERNS[pattern]
+    result = ground_pose(model, q, t, end_frame / 60, stepping=True, runs=runs)
+    f = np.asarray(t) * end_frame
     rest = global_pose(model, q[:1])[0]
     # Absolute pitch changes relative to the perch. Settle low before each
     # push. Only rise after braking. The last pass follows the stronger
     # downward glance at the end of the clip. Small, fast head saccades
     # alternate with longer fixations while the feet are planted.
     # frame, back, neck, bill, tail, head yaw, head tilt
-    keys = np.array([
+    keys = _observations(pattern) if pattern else np.array([
         [  0,  0,  0,  0,  0,   0,  0],
         [  3,  2,  5,  6,  1,  -3,  0],
         [  9, 27, 59, 17, 27,  -1,  1],
@@ -182,7 +228,7 @@ def walk(model, q, t):
     back, neck, bill, tail, yaw, roll = PchipInterpolator(keys[:, 0], keys[:, 1:])(f).T
     bob = np.zeros_like(f)
     sway = np.zeros_like(f)
-    for start, end, count, _ in _RUNS:
+    for start, end, count, _ in runs:
         phase = np.pi * np.clip((f - start) * count / (end - start), 0., count)
         speed = smooth(start, start + 6, f) * smooth(end, end - 6, f)
         bob += speed * np.cos(2. * phase)

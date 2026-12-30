@@ -30,7 +30,7 @@ struct Runtime {
 inline Runtime runtime{};
 inline bool init() {
     auto base = game::image.base_address;
-    if (!base || getGameVersion() != 1794606036u || game::image.image_size != 184995840u)
+    if (!game::supportedImage())
         return false;
     uint8_t pin[27]{}, release[19]{}, stub[17]{};
     uint32_t index{};
@@ -47,7 +47,7 @@ inline bool init() {
     const int slot = mappedSlot(stub, index);
     if (slot < 0)
         return false;
-    runtime = {base, game::image.image_size, slot, reinterpret_cast<HolderFn>(base + pinRva),
+    runtime = {base, game::titleBytes, slot, reinterpret_cast<HolderFn>(base + pinRva),
                reinterpret_cast<HolderFn>(base + releaseRva)};
     char msg[96];
     snprintf(msg, sizeof msg, "Kingfisher: Vodka TLS slot %d (PE index %u).", slot, index);

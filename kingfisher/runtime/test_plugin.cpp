@@ -9,6 +9,9 @@ static unsigned clockMs;
 static void* testFiber;
 static bool menuReady;
 static bool slotReady;
+static bool lmb;
+static uint64_t reportedSize;
+static uint32_t reportedTimestamp=0x6af783d4u;
 static bool colorReady,providerLost;
 static void* colorObserver;
 static vise_event_fn readback;
@@ -51,7 +54,7 @@ static struct {
 // Data-only fixture for the same 0 -> 23 relocation as tests/vise.cpp.
 // Exercise the compiled menu helper, not the fake spawn methods in test.cpp.
 static void makeRunnerImage() {
-    fixture=static_cast<unsigned char*>(VirtualAlloc(nullptr,184995840,MEM_RESERVE,PAGE_NOACCESS));
+    fixture=static_cast<unsigned char*>(VirtualAlloc(nullptr,reportedSize,MEM_RESERVE,PAGE_NOACCESS));
     assert(fixture);
     auto page=[](size_t offset) {
         auto ptr=fixture+offset;
@@ -104,6 +107,11 @@ static void makeRunnerImage() {
     put(birdRecord+0x60,model);put(birdRecord+0x68,0xe8649257u);
     put(birdRecord+0x218,0xab3ffdffu);put(birdRecord+0x220,model);
     put(birdRecord+0x1cc,1.f);put(birdRecord+0x1d0,.05f);
+    if (lmb) {
+        // A native host retains the PE slot, without the VODKA redirect.
+        put(fixture+0x6e08b2c,7u);
+        return;
+    }
     auto pin=page(0x381a110);
     auto release=page(0x205d410);
     auto stub=page(0x10040);
@@ -141,7 +149,9 @@ static vise_status_t VISE_CALL dispatch(void* p,uint64_t h,vise_native_ctx_v1* c
 }
 static void WINAPI enter(void*) {script(nullptr);}
 int main(int argc,char**argv) {
+    if (argc>2 && std::string_view(argv[argc-1])=="--lmb") { lmb=true; --argc; }
     assert(argc==2 || argc==3);
+    reportedSize=lmb?190074880u:184995840u;
     auto dll=LoadLibraryA(argv[1]);assert(dll);
     auto init=reinterpret_cast<vise_plugin_entry_fn>(GetProcAddress(dll,"vise_plugin_init"));
     auto shutdown=reinterpret_cast<vise_plugin_shutdown_fn>(GetProcAddress(dll,"vise_plugin_shutdown"));
@@ -152,7 +162,8 @@ int main(int argc,char**argv) {
         printf("%.*s\n",int(s.len),s.data);
         if(std::string_view(s.data,s.len).starts_with("Kingfisher: bird pools 10/10")) population.logged=true;
         if(std::string_view(s.data,s.len)=="Kingfisher: VISE debug menu ready") menuReady=true;
-        if(std::string_view(s.data,s.len).find("spawn TLS slot 23 (Vodka) pid=")!=std::string_view::npos) slotReady=true;
+        if(std::string_view(s.data,s.len).find(lmb?"spawn TLS slot 7 (LMB native) pid=":
+                                               "spawn TLS slot 23 (Vodka) pid=")!=std::string_view::npos) slotReady=true;
         if(std::string_view(s.data,s.len)=="Kingfisher: plumage mask=FFF provider=serving") colorReady=true;
         if(std::string_view(s.data,s.len)=="Kingfisher: plumage mask=FFF provider=offline") providerLost=true;
     };
@@ -189,7 +200,7 @@ int main(int argc,char**argv) {
     };
     a.query_capability=[](void*,vise_str_view_t,int32_t*p){*p=1;return vise_status_t(VISE_OK);};
     a.target_image=[](void*,vise_target_image_info_v1*p){
-        p->base_address=uintptr_t(fixture);p->image_size=184995840u;p->coff_timestamp=1794606036u;
+        p->base_address=uintptr_t(fixture);p->image_size=reportedSize;p->coff_timestamp=reportedTimestamp;
         return vise_status_t(VISE_OK);};
     a.register_script=[](void*,vise_script_fn f,void*,vise_handle_t*out){script=f;*out={1,1};return vise_status_t(VISE_OK);};
     a.register_key=[](void*,vise_key_fn f,void*,vise_handle_t*out){keyboard=f;*out={2,1};return vise_status_t(VISE_OK);};
@@ -199,6 +210,12 @@ int main(int argc,char**argv) {
         if(clockMs>29600) SwitchToFiber(testFiber);
         return vise_status_t(VISE_OK);};
     vise_plugin_info_v1 info{};
+    ++reportedTimestamp;
+    assert(init(&a,&info)==VISE_ERR_NOT_SUPPORTED && !script);
+    --reportedTimestamp;
+    reportedSize+=4096;
+    assert(init(&a,&info)==VISE_ERR_NOT_SUPPORTED && !script);
+    reportedSize-=4096;
     game::host=&a;
     a.target_image(nullptr,&game::image);
     Pools missing{};
@@ -278,7 +295,8 @@ int main(int argc,char**argv) {
     puts("PASS heron pool preflight, native readback failure rollback, retry, ownership and table refresh");
     assert(init(&a,&info)==VISE_OK && script && keyboard && hud);
     assert(slotReady);
-    puts("PASS compiled VISE task slot follows Vodka relocation from 0 to 23");
+    puts(lmb?"PASS LMB native image uses PE TLS slot 7":
+             "PASS compiled VISE task slot follows Vodka relocation from 0 to 23");
     // Load the optional menu after Kingfisher, matching the runner's order.
     // Only use the registry export. Do not initialize its game overlay.
     HMODULE menuDll=argc==3?LoadLibraryA(argv[2]):nullptr;

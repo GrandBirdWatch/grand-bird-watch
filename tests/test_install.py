@@ -20,7 +20,9 @@ def fixture(root):
                  "plugins/vise-menu.asi", "plugins/vise-luau.asi", "plugins/vise-textures.asi",
                  "profiles/1.0.2.1.json", "profiles/natives.1.0.2.1.json",
                  "scripts/lib/game_ui.luau", "scripts/lib/prompt_helpers.luau",
-                 "scripts/lib/list_menu_helpers.luau", k.STORE, "scripts/other.luau"):
+                 "scripts/lib/list_menu_helpers.luau", "scripts/lib/ui_kit.luau",
+                 "scripts/lib/ui_kit_draw.luau", "scripts/lib/ui_kit_input.luau",
+                 "scripts/lib/ui_kit_font.luau", "scripts/lib/ui_kit_atlas.png", k.STORE, "scripts/other.luau"):
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"keep")
@@ -56,6 +58,77 @@ class Installer(unittest.TestCase):
 
     def call(self, mode, grid=False):
         k.manage(mode, self.runner, self.pkg, grid)
+
+    def native_lmb(self):
+        root = self.runner
+        (root / "vodka.exe").rename(root / "larp.exe")
+        (root / "larp_runtime.dll").write_bytes(b"runtime")
+        (root / "vise-bundle.json").write_bytes(k.encode({"version": "1.1.0", "target_build": "1.0.2.1"}))
+        game = root.parent / "stock folder"
+        game.mkdir()
+        (root / "data").rename(game / "data")
+        (root / "larp-game-dir.txt").write_text(f'"{game}"\n', encoding="utf-8-sig")
+        self.enterContext(patch.object(k.os, "getenv", return_value=None))
+        return game
+
+    def test_native_lmb_uses_root_and_hot_updates_only_owned_plugin(self):
+        game = self.native_lmb()
+        stale = self.runner / "bin"
+        stale.mkdir()
+        fixture(stale)
+        with self.assertRaisesRegex(ValueError, "Native LMB"):
+            k.manage("check-deps", stale)
+        self.call("check-deps")
+        k.manage("install", self.runner, self.pkg, grid=True, game=game)
+        before = k.verified(self.runner, k.RECEIPT)
+        (self.pkg / k.PLUGIN).write_bytes(b"dual image")
+        self.seal()
+        with patch.object(k.subprocess, "check_output", return_value=b'"larp.exe"'):
+            self.call("hot")
+            self.call("hot")
+            self.call("check")
+            with self.assertRaisesRegex(ValueError, "runner is active"):
+                self.call("remove")
+        after = k.verified(self.runner, k.RECEIPT)
+        self.assertEqual({n for n in after if before[n] != after[n]}, {k.PLUGIN})
+        self.assertFalse((self.runner / "data/ttdb").exists())
+        self.assertFalse((self.runner / k.LINK_RECORD).exists())
+        self.assertEqual((game / k.STORE).read_bytes(), b"keep")
+        self.assertFalse((stale / k.PLUGIN).exists())
+
+    def test_lmb_ambiguity_and_conflicting_pool_fail_before_publish(self):
+        game = self.native_lmb()
+        other = self.runner.parent / "foreign"
+        (other / k.STORE).parent.mkdir(parents=True)
+        (other / k.STORE).write_bytes(b"another")
+        env = {"VISE_GAME_DIR": str(other), "LARP_GAME_DIR": str(game)}
+        with patch.object(k.os, "getenv", side_effect=env.get):
+            with self.assertRaisesRegex(ValueError, "another game"):
+                k.manage("doctor", self.runner, self.pkg, game=game)
+        (self.runner / "larp_runtime.dll").unlink()
+        with self.assertRaisesRegex(ValueError, "Missing larp_runtime.dll"):
+            self.call("check-deps")
+        (self.runner / "vodka.exe").write_bytes(b"ambiguous")
+        with self.assertRaisesRegex(ValueError, "Select one runner"):
+            self.call("check-deps")
+        self.assertFalse((self.runner / k.RECEIPT).exists())
+
+    def test_lmb_pid_rejects_other_folders_and_previous_log(self):
+        self.native_lmb()
+        log = self.runner / "vise.log"
+        log.write_text("Kingfisher: old spawn TLS slot 1 (LMB native) pid=9")
+        ticks = log.stat().st_mtime_ns // 100 + 621355968000000000
+        paths = [self.runner / "vodka.exe", self.runner / "bin/larp.exe", self.runner / "larp-launcher.exe"]
+        wrong = "".join(f"9|{ticks}|{path}\n" for path in paths)
+        right = f"24|{ticks}|{self.runner / 'larp.exe'}\n"
+        future = f"25|{ticks + 1}|{self.runner / 'larp.exe'}\n"
+        with patch.object(k.subprocess, "CREATE_NO_WINDOW", 0, create=True), \
+                patch.object(k.subprocess, "check_output", return_value=(wrong + future).encode()) as proc:
+            with self.assertRaisesRegex(ValueError, "No unique running LMB"):
+                k.runner_pid(self.runner)
+            proc.return_value = (wrong + right).encode()
+            self.assertEqual(k.runner_pid(self.runner), 24)
+            self.assertIn("Get-Process -Name larp ", proc.call_args.args[0][-1])
 
     def test_default_and_grid(self):
         for grid in (False, True):
@@ -150,16 +223,26 @@ class Installer(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.call("install")
 
-    def test_texture_log(self):
+    @patch.object(k, "runner_pid", return_value=123)
+    def test_texture_log(self, pid):
         from textures import TARGET_ALBEDOS
         self.call("install")
         log = self.runner / "vise.log"
         keys = list(TARGET_ALBEDOS.values())
         rows = ["swapped the chunk table of " + k.STORE, "served the keys of " + k.STORE]
         rows.extend(f"adding {key:016X} (texture)" for key in keys)
-        rows.extend(f"read {key:016X}: bytes" for key in keys[1:])
-        log.write_text("".join(f"[vise-textures] {row}\n" for row in rows))
+        rows.extend(f"read {key:016X}: bytes 0-8192" for key in keys[1:])
+        log.write_text("Kingfisher: current spawn TLS slot 10 (Vodka) pid=123\n" +
+                       "".join(f"[vise-textures] {row}\n" for row in rows))
         self.call("check-log")
+        pid.return_value = 321
+        with self.assertRaisesRegex(ValueError, "PID"):
+            self.call("check-log")
+        pid.side_effect = ValueError("No running VODKA process")
+        with self.assertRaisesRegex(ValueError, "No running VODKA process"):
+            self.call("check-log")
+        pid.side_effect = None
+        pid.return_value = 123
         with log.open("a") as f:
             f.write("vise_core bootstrap started\n")
         with self.assertRaises(ValueError):
@@ -239,7 +322,7 @@ class Installer(unittest.TestCase):
         receipt = self.runner / k.RECEIPT
         receipt.write_bytes(k.encode(records))
         with patch.object(k.subprocess, "check_output", return_value=b'"vodka.exe"'):
-            with self.assertRaisesRegex(ValueError, "Close the game"):
+            with self.assertRaisesRegex(ValueError, "runner is active"):
                 self.call("update")
         with patch.object(k.os, "link", side_effect=OSError("bad disk")):
             with self.assertRaises(OSError):
@@ -272,9 +355,9 @@ class Installer(unittest.TestCase):
                 with redirect_stdout(StringIO()) as status:
                     self.call("check")
                 self.assertIn(f"PASS check: {len(old)} ", status.getvalue())
-                for process in (b'"vodka.exe"', b'"game_scarlett_master.exe"'):
+                for process in (b'"vodka.exe"', b'"larp.exe"', b'"game_scarlett_master.exe"'):
                     with patch.object(k.subprocess, "check_output", return_value=process), \
-                            self.assertRaisesRegex(ValueError, "Close the game"):
+                            self.assertRaisesRegex(ValueError, "runner is active"):
                         self.call("update")
                 self.assertEqual(k.verified(self.runner, k.RECEIPT), old)
                 with redirect_stdout(StringIO()) as output:
@@ -505,6 +588,10 @@ class Installer(unittest.TestCase):
         previous = "Kingfisher: old spawn TLS slot 10 (Vodka)\n"
         current = "Kingfisher: current spawn TLS slot 10 (Vodka) pid=123\nKingfisher: VISE debug menu ready\n"
         current += "Kingfisher: plumage mask=FFF provider=serving\n"
+        current += "KingfisherBirdID: tile registered id=4 scanner=16\n"
+        current += "GBWHome15: ready phone_screen_state+grid UiHomeScreenApp\n"
+        current += "GBWPhone8: 4 rows attached to kingfisher_debug\nGBWPhone8: phone status received\n"
+        current += "KingfisherBirdID: menu linked kingfisher_debug scanner=16\n"
         registrations += "".join(f"[stream:registered_addon] C:/Runner/{n} (rawIdx=1 typeId=4 strIdx=9)\n"
                                  for n in k.LOD_FILES)
         rows = ["swapped the chunk table of " + k.STORE, "served the keys of " + k.STORE]
@@ -536,7 +623,8 @@ class Installer(unittest.TestCase):
             k.live_status(self.runner, old, "current")
 
     def test_plumage_reports_only_live_receipts(self):
-        logs = ["[vise-textures] read fff6669fb5c3a36e: bytes 0-8192 of its data"]
+        logs = [f"[vise-textures] read {key:016x}: bytes 0-8192 of its data"
+                for key in k.TARGET_ALBEDOS.values()]
         good = "kingfisher: plumage mask=fff provider=serving"
         k.live_plumage(logs + [good])
         with self.assertRaisesRegex(ValueError, "nightjar_feather"):
@@ -550,6 +638,107 @@ class Installer(unittest.TestCase):
                          "[vise-textures] standby: no .dgtex", "[vise-textures] vise-textures 0.1.0 loaded (vise)"):
             with self.assertRaisesRegex(ValueError, "Waiting"):
                 k.live_plumage(logs + [good, boundary] + logs)
+
+    def test_plumage_needs_current_body_and_wing_reads_for_each_species(self):
+        lines = {name: f"[vise-textures] read {key:016x}: bytes 0-8192 of its data"
+                 for name, key in k.TARGET_ALBEDOS.items()}
+        good = "kingfisher: plumage mask=fff provider=serving"
+        # The real failure had four blackbird reads and nothing for the other birds.
+        incomplete = [lines["blackbird_body"], lines["blackbird_feather"],
+                      lines["blackbird_body_female"], lines["blackbird_feather"]]
+        with self.assertRaisesRegex(ValueError, "nightjar"):
+            k.live_plumage(incomplete + [good])
+        # A reloaded provider may not use the first provider's reads.
+        reset = ["[vise-textures] unloaded cleanly", "[vise-textures] vise-textures 0.1.0 loaded (vise)"]
+        for prefix in ("", "blackbird_", "nightheron_", "nightjar_"):
+            for missing in ("body", "feather"):
+                with self.subTest(species=prefix, part=missing):
+                    rest = [line for name, line in lines.items() if not name.startswith(prefix + missing)]
+                    invalid = lines[prefix + missing].replace("0-8192", "0-0")
+                    with self.assertRaisesRegex(ValueError, prefix + missing):
+                        k.live_plumage(list(lines.values()) + reset + rest + [invalid, good])
+        k.live_plumage([line for name, line in lines.items() if not name.endswith("_female")] + [good])
+
+    def test_phone_registration_binding_and_scan_are_independent_of_asi(self):
+        tile = "kingfisherbirdid: tile registered id=52 scanner=16"
+        prior = tile.replace("scanner=16", "scanner=14")
+        calls5 = tile.replace("scanner=16", "scanner=5")
+        display4 = tile.replace("scanner=16", "scanner=4")
+        legacy = tile.replace("scanner=16", "scanner=3")
+        display = "kingfisherbirdid: display bound"
+        scan = "kingfisherbirdid: scan ready via vise"
+        result = "kingfisherbirdid: result bird=62 via vise"
+        self.assertEqual(k.live_phone([tile, "kingfisher: new spawn tls slot 7"]), (False, False, False))
+        self.assertEqual(k.live_phone([tile, scan, result]), (False, True, False))
+        self.assertEqual(k.live_phone([tile, display, scan, result]), (True, True, True))
+        self.assertEqual(k.live_phone([tile, prior, calls5, display4, legacy, display, scan, result]), (True, True, True))
+        self.assertEqual(k.live_phone([prior, display, scan, result, tile]), (False, False, False))
+        self.assertEqual(k.live_phone([tile, display, scan, result, "kingfisherbirdid: launch scanner=16",
+                                       "kingfisherbirdid: display closed reason=timeout"]), (False, False, False))
+        self.assertEqual(k.live_phone([tile, "kingfisherbirdid: clipped display drawn", scan,
+                                       "kingfisherbirdid: clipped result bird=62 via vise"]), (False, True, False))
+        self.assertEqual(k.live_phone([tile, prior, "kingfisherbirdid: unloaded scanner=14"]), (False, False, False))
+        for stale in ([], [prior], [calls5], [tile, "kingfisherbirdid: unloaded scanner=16"], [tile, "kingfisherbirdid: launch scanner=6", display, scan],
+                      [tile, prior.replace("52", "53")], [tile.split(" scanner")[0]], [tile, "kingfisherbirdid: tile lost"],
+                      [tile, "kingfisherbirdid: unloaded"], [tile, "reloaded plugin 'vise-luau.asi'"]):
+            with self.assertRaisesRegex(ValueError, "Bird ID"):
+                k.live_phone(stale)
+
+    def test_phone_v11_from_v7_keeps_controller_and_respects_watch(self):
+        self.call("install", grid=True)
+        before = k.verified(self.runner, k.RECEIPT)
+        del before[k.PHONE_MENU]
+        (self.runner / k.RECEIPT).write_bytes(k.encode(before))
+        (self.runner / k.PHONE_MENU).unlink()
+        (self.pkg / k.PHONE).write_bytes(b"scanner=16")
+        self.seal()
+        config = self.runner / "vise.ini"
+        config.write_text("[vise]\nenable_plugin_watch=false\n")
+        with self.assertRaisesRegex(ValueError, "Plugin watcher disabled"):
+            self.call("hot")
+        self.assertEqual(k.verified(self.runner, k.RECEIPT), before)
+        config.write_text("[vise]\nenable_plugin_watch=true\n")
+        with patch.object(k, "offline", side_effect=AssertionError):
+            self.call("hot")
+        after = k.verified(self.runner, k.RECEIPT)
+        self.assertEqual({n for n in after if after[n] != before.get(n)}, {k.PHONE_MENU, k.PHONE})
+        self.assertEqual(before[k.PLUGIN],after[k.PLUGIN])
+
+    def test_home_only_preserves_the_running_phone_and_rejects_unowned_files(self):
+        self.call("install", grid=True)
+        before = k.verified(self.runner, k.RECEIPT)
+        del before[k.PHONE_HOME]
+        (self.runner / k.RECEIPT).write_bytes(k.encode(before))
+        with self.assertRaisesRegex(ValueError, "occupied"):
+            self.call("hot")
+        (self.runner / k.PHONE_HOME).unlink()
+        config = self.runner / "vise.ini"
+        config.write_text("[vise]\nenable_plugin_watch=false\n")
+        with self.assertRaisesRegex(ValueError, "Plugin watcher disabled"):
+            self.call("hot")
+        config.write_text("[vise]\nenable_plugin_watch=true\n")
+        with patch.object(k, "offline", side_effect=AssertionError):
+            self.call("hot")
+            self.call("hot")
+        after = k.verified(self.runner, k.RECEIPT)
+        self.assertEqual({n for n in after if after[n] != before.get(n)}, {k.PHONE_HOME})
+
+    def test_phone_upgrade_requires_owned_paths_but_no_plugin_change(self):
+        for grid in (False, True):
+            self.call("install", grid)
+            before = k.verified(self.runner, k.RECEIPT)
+            del before[k.PHONE]
+            (self.runner / k.RECEIPT).write_bytes(k.encode(before))
+            with self.assertRaisesRegex(ValueError, "occupied"):
+                self.call("hot")
+            (self.runner / k.PHONE).unlink()
+            with patch.object(k, "offline", side_effect=AssertionError):
+                self.call("hot")
+                self.call("hot")
+            after = k.verified(self.runner, k.RECEIPT)
+            self.assertEqual({n for n in after if after[n] != before.get(n)}, {k.PHONE})
+            self.assertEqual((self.runner / k.GRID[0]).exists(), grid)
+            self.call("remove")
 
     def test_add_only_plumage_and_asi_to_previous_hot_install(self):
         self.call("install", grid=True)
@@ -566,6 +755,24 @@ class Installer(unittest.TestCase):
             self.call("hot")
         after = k.verified(self.runner, k.RECEIPT)
         self.assertEqual({n for n in after if after[n] != before.get(n)}, {k.PLUMAGE, k.PLUGIN})
+
+    def test_disabled_script_watch_preserves_pending_script_and_plugin(self):
+        self.call("install")
+        original = k.verified(self.runner, k.RECEIPT)
+        settings = self.runner / "vise.ini"
+        settings.write_text("[vise]\nenable_luau_watch = false\n")
+        (self.pkg / k.PLUGIN).write_bytes(b"new generation")
+        (self.pkg / k.PLUMAGE).write_bytes(b"new script")
+        self.seal()
+        with self.assertRaisesRegex(ValueError, "Luau watcher"):
+            self.call("hot")
+        self.assertEqual(k.verified(self.runner, k.RECEIPT), original)
+        self.assertEqual(settings.read_text(), "[vise]\nenable_luau_watch = false\n")
+        # An unchanged script must not block unrelated targeted ASI updates.
+        (self.pkg / k.PLUMAGE).write_bytes(k.PLUMAGE.encode())
+        self.seal()
+        self.call("hot")
+        self.assertEqual((self.runner / k.PLUGIN).read_bytes(), b"new generation")
 
     def test_hot_rejects_in_place_resources_before_publishing_any_files(self):
         self.call("install", True)
@@ -592,7 +799,7 @@ class Installer(unittest.TestCase):
             (self.pkg / name).write_bytes(b"new-" + name.encode())
         self.seal()
         with patch.object(k.subprocess, "check_output", return_value=b'"vodka.exe"'):
-            with self.assertRaisesRegex(ValueError, "Close the game"):
+            with self.assertRaisesRegex(ValueError, "runner is active"):
                 self.call("update")
         self.assertEqual((self.runner / k.RECEIPT).read_bytes(), before)
         self.call("update")
@@ -624,7 +831,7 @@ class Installer(unittest.TestCase):
             (self.pkg / tables[0]).write_bytes(b"revised")
             self.seal()
             with patch.object(k.subprocess, "check_output", return_value=b'"vodka.exe"'):
-                with self.assertRaisesRegex(ValueError, "Close the game"):
+                with self.assertRaisesRegex(ValueError, "runner is active"):
                     self.call("update")
             self.assertEqual(k.verified(self.runner, k.RECEIPT), before)
             self.call("update")
@@ -654,7 +861,7 @@ class Installer(unittest.TestCase):
             (self.pkg / table).write_bytes(b"new palette")
             self.seal()
             with patch.object(k.subprocess, "check_output", return_value=b'"vodka.exe"'):
-                with self.assertRaisesRegex(ValueError, "Close the game"):
+                with self.assertRaisesRegex(ValueError, "runner is active"):
                     self.call("update")
             self.assertEqual(k.verified(self.runner, k.RECEIPT), before)
             self.call("update")

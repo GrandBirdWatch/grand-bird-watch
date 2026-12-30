@@ -1,5 +1,23 @@
 # Third-party notices
 
+## Phone application
+
+[ViceGarage v0.6.0, src/app.luau](https://github.com/vicegarage/vicegarage/blob/v0.6.0/src/app.luau)
+by ViceGarage (2026), [MIT](https://github.com/vicegarage/vicegarage/blob/v0.6.0/LICENSE).
+`kingfisher/KingfisherBirdID.luau` retains the license and adapts the two-hand
+phone display, render target lifecycle, button suppression, keyboard bindings,
+text fitting, app tile and launch polling. The app uses the runner's VISE
+UI kit, [phone_app.screen_pixels](https://github.com/letilav0/VISE/blob/v1.1.0/scripts/lib/phone_app.luau)
+for the clipped view, and the snapshot loop adapted from [VISE 1.1.0 world_helpers](https://github.com/letilav0/VISE/blob/v1.1.0/scripts/lib/world_helpers.luau).
+The model identifiers come from [VISE ped_catalog_data.hpp](https://github.com/letilav0/VISE/blob/v0.9.5/plugins/vise-menu/src/ped_catalog_data.hpp),
+derived from [ACDevkit/Kerosene](https://github.com/ACDevkit/Kerosene) under the MIT license below.
+
+## VISE
+
+The Bird ID Home companion in `kingfisher/phone/GBWHome15.cpp` adapts the phone binding lookup and UI lock protocol from [VISE 1.1.0 game_ui.cpp](https://github.com/letilav0/VISE/blob/v1.1.0/core/src/game_ui.cpp). The [VISE MIT license](kingfisher/grid10/LICENSE-VISE.txt) covers this code.
+
+The native Progress companion in `kingfisher/grid10` uses the [VISE 1.1.0 SDK](https://github.com/letilav0/VISE/tree/v1.1.0/sdk/include) and selected [VISE 1.2.0 stream helpers](https://github.com/letilav0/VISE/tree/v1.2.0/plugins/vise-vfs/src). The original license is in `kingfisher/grid10/LICENSE-VISE.txt`.
+
 The VISE interfaces and TLS mapping in common/BirdTls.h reference [VISE 0.9.5](https://github.com/letilav0/VISE/tree/v0.9.5) and [ViceHook](https://github.com/ACDevkit/ViceHook).
 
 MIT License
@@ -7,6 +25,8 @@ MIT License
 Copyright (c) 2026 letilav0
 
 Copyright (c) 2026 Ethan Aldrich
+
+Copyright (c) 2026 ACDevkit and the Kerosene contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -54,4 +74,4 @@ content is outside the project's software license. Keep local builds private.
 
 ## Chinese Blackbird field recordings
 
-[Song XC1180530](https://xeno-canto.org/1180530) and [alarm XC1136970](https://xeno-canto.org/1136970) © Bo Shunqi 薄顺奇, Shanghai, 2026. These excerpts and their audiovisual adaptations are licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Noncommercial use only. See the edit details for the [song](kingfisher/runtime/XC1180530.md) and [alarm](kingfisher/runtime/XC1136970.md).
+Chinese Blackbird recordings © Bo Shunqi 薄顺奇. Songs include [Shanghai Zoo XC1180530](kingfisher/runtime/XC1180530.md), [Kunming XC1172794](kingfisher/runtime/XC1172794.md), [Songjiang XC1174967](kingfisher/runtime/XC1174967.md) and [Minhang XC1104727](kingfisher/runtime/XC1104727.md). The three alarm excerpts come from [Haiwan Forest Park XC1136970](kingfisher/runtime/XC1136970.md). Each credit links to the original recording and documents the cuts, fades and normalization. These excerpts and their audiovisual adaptations are licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Noncommercial use only.

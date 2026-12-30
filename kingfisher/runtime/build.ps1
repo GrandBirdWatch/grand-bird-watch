@@ -30,12 +30,26 @@ try {
     New-Item -ItemType Directory -Path "$package/scripts" -Force | Out-Null
     Copy-Item -LiteralPath "$PSScriptRoot/../KingfisherPerches.luau" -Destination "$package/scripts" -Force
     Copy-Item -LiteralPath "$PSScriptRoot/../KingfisherPlumage.luau" -Destination "$package/scripts" -Force
+    Copy-Item -LiteralPath "$PSScriptRoot/../KingfisherBirdID.luau" -Destination "$package/scripts" -Force
     # Only the published C ABI is needed in the exception-free plugin.
     $header=Get-Content -Raw -LiteralPath "$dep/plugins/vise-menu/src/plugin_menu_registry.hpp"
     $start=$header.IndexOf('#define VISE_MENU_EXT_ABI_MAJOR')
     $end=$header.IndexOf('} vise_menu_ext_v1;')
     if ($start -lt 0 -or $end -le $start) {throw 'VISE menu extension ABI not found'}
     Set-Content -LiteralPath "$work/menu_abi.inc" -Encoding ascii -Value ($header.Substring($start,$end-$start)+'} vise_menu_ext_v1;')
+    $phoneWork="$work/phone9"
+    New-Item -ItemType Directory -Path $phoneWork -Force | Out-Null
+    $phoneFlags=@('c++','-std=c++20','-I',"$dep/sdk/include",'-O2','-fno-rtti','-Wall','-Wextra','-Werror')
+    Invoke-KingfisherTool $Zig ($phoneFlags+@('-I',$work,'-fno-exceptions','-shared',"$PSScriptRoot/../phone/GBWPhoneStandard.cpp",'-Wl,--gc-sections','-s','-o',"$phoneWork/GBWPhone8.dll"))
+    Invoke-KingfisherTool $Zig ($phoneFlags+@('-isystem',"$dep/plugins/vise-menu/src","$PSScriptRoot/../phone/test_standard.cpp",'-o',"$phoneWork/test_menu.exe"))
+    Copy-Item -LiteralPath "$phoneWork/test_menu.exe" -Destination "$phoneWork/vise-menu.asi" -Force
+    Push-Location -LiteralPath $phoneWork
+    try {
+        Invoke-KingfisherTool python @('-B','-c','import subprocess,sys;subprocess.run([sys.argv[1]],check=True)',"$phoneWork/vise-menu.asi")
+    } finally {Pop-Location}
+    Copy-Item -LiteralPath "$phoneWork/GBWPhone8.dll" -Destination "$package/plugins/GBWPhone8.asi" -Force
+    Invoke-KingfisherTool python @('-B',"$PSScriptRoot/../phone/build_home.py",'--standard','--zig',$Zig)
+    Copy-Item -LiteralPath "$root/build/birdid/v15/standard/GBWHome15.asi" -Destination "$package/plugins/GBWHome15.asi" -Force
     Invoke-KingfisherTool python @('-B',"$PSScriptRoot/call.py",'--inc',"$work/call.inc",
         '--preview',"$package/preview/kingfisher-call.wav")
     Invoke-KingfisherTool python @('-B',"$PSScriptRoot/assets.py",'--game',$Game,'--tool',$Vicerpf,'--names',$Names,'--sources-only')
@@ -79,4 +93,5 @@ try {
     Copy-Item -LiteralPath "$work/Kingfisher.dll" -Destination "$package/plugins/Kingfisher.asi" -Force
     Invoke-KingfisherTool $Zig ($flags+@('-O1',"$PSScriptRoot/test_plugin.cpp",'-o',"$work/test_plugin.exe"))
     Invoke-KingfisherTool "$work/test_plugin.exe" @("$package/plugins/Kingfisher.asi")
+    Invoke-KingfisherTool "$work/test_plugin.exe" @("$package/plugins/Kingfisher.asi", "--lmb")
 } finally {Pop-Location}
