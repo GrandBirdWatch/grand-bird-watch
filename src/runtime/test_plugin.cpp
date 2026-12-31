@@ -9,10 +9,11 @@ static unsigned clockMs;
 static void* testFiber;
 static bool menuReady;
 static bool slotReady;
-static bool lmb;
+static bool lmb,teq;
 static uint64_t reportedSize;
 static uint32_t reportedTimestamp=0x6af783d4u;
-static bool colorReady,providerLost;
+static bool colorReady,providerLost,voiceReady,voiceClosed;
+static bool dropModel,blocked;
 static void* colorObserver;
 static vise_event_fn readback;
 static unsigned char* fixture;
@@ -107,9 +108,9 @@ static void makeRunnerImage() {
     put(birdRecord+0x60,model);put(birdRecord+0x68,0xe8649257u);
     put(birdRecord+0x218,0xab3ffdffu);put(birdRecord+0x220,model);
     put(birdRecord+0x1cc,1.f);put(birdRecord+0x1d0,.05f);
-    if (lmb) {
+    if (lmb || teq) {
         // A native host retains the PE slot, without the VODKA redirect.
-        put(fixture+0x6e08b2c,7u);
+        put(fixture+0x6e08b2c,teq?0u:7u);
         return;
     }
     auto pin=page(0x381a110);
@@ -123,6 +124,11 @@ static void makeRunnerImage() {
 }
 static vise_status_t VISE_CALL dispatch(void* p,uint64_t h,vise_native_ctx_v1* c) {
     using namespace kf;
+    if(h==Stream::IS_MODEL_VALID || h==Stream::IS_MODEL_A_PED) {
+        assert(speciesModel(c->args[0]));
+        c->returns[0]=!(dropModel && c->args[0]==species[2].hash);
+        c->return_count=1;return VISE_OK;
+    }
     if(h==N::POPULATION::GET_NUM_MODELS_IN_POPULATION_SET ||
        h==N::POPULATION::GET_PED_MODEL_NAME_IN_POPULATION_SET) {
         for(auto pair:population.pairs) if(pair.id==U(c->args[0])) {
@@ -149,9 +155,12 @@ static vise_status_t VISE_CALL dispatch(void* p,uint64_t h,vise_native_ctx_v1* c
 }
 static void WINAPI enter(void*) {script(nullptr);}
 int main(int argc,char**argv) {
+    setvbuf(stdout,nullptr,_IONBF,0);
+    if(argc>2 && std::string_view(argv[argc-1])=="--blocked") {blocked=teq=true;--argc;}
+    if (argc>2 && std::string_view(argv[argc-1])=="--teq") { teq=true; --argc; }
     if (argc>2 && std::string_view(argv[argc-1])=="--lmb") { lmb=true; --argc; }
     assert(argc==2 || argc==3);
-    reportedSize=lmb?190074880u:184995840u;
+    reportedSize=teq?0x0B073000u:lmb?190074880u:184995840u;
     auto dll=LoadLibraryA(argv[1]);assert(dll);
     auto init=reinterpret_cast<vise_plugin_entry_fn>(GetProcAddress(dll,"vise_plugin_init"));
     auto shutdown=reinterpret_cast<vise_plugin_shutdown_fn>(GetProcAddress(dll,"vise_plugin_shutdown"));
@@ -162,16 +171,33 @@ int main(int argc,char**argv) {
         printf("%.*s\n",int(s.len),s.data);
         if(std::string_view(s.data,s.len).starts_with("Kingfisher: bird pools 10/10")) population.logged=true;
         if(std::string_view(s.data,s.len)=="Kingfisher: VISE debug menu ready") menuReady=true;
-        if(std::string_view(s.data,s.len).find(lmb?"spawn TLS slot 7 (LMB native) pid=":
+        if(std::string_view(s.data,s.len).find(teq?"spawn TLS slot 0 (Tequila PC) pid=":lmb?"spawn TLS slot 7 (LMB native) pid=":
                                                "spawn TLS slot 23 (Vodka) pid=")!=std::string_view::npos) slotReady=true;
         if(std::string_view(s.data,s.len)=="Kingfisher: plumage mask=FFF provider=serving") colorReady=true;
         if(std::string_view(s.data,s.len)=="Kingfisher: plumage mask=FFF provider=offline") providerLost=true;
+        if(teq && std::string_view(s.data,s.len).starts_with("Kingfisher: Tequila ecology enabled"))colorReady=true;
+        if(teq && std::string_view(s.data,s.len)=="Kingfisher: Tequila ecology paused")providerLost=true;
     };
     a.subscribe_event=[](void*,vise_str_view_t name,vise_event_fn fn,void* user,vise_handle_t* out) {
         assert(std::string_view(name.data,name.len)=="gbw:plumage");
         colorObserver=user;readback=fn;*out={5,1};return vise_status_t(VISE_OK);
     };
     a.read_log=[](void*,uint64_t after,vise_log_line_fn fn,void* user,uint64_t* last) {
+        if(teq) {
+            char tag[112];
+            std::snprintf(tag,sizeof tag,"[gbw-textures] serving pid=%lu generation=%d",
+                static_cast<unsigned long>(GetCurrentProcessId()),clockMs<25000?20:21);
+            *last=after;
+            auto put=[&](const char* text){fn(user,++*last,VISE_LOG_INFO,game::view(text));};
+            if(clockMs>=23000 && clockMs<25000) put("[gbw-textures] standby: provider lost its pool handles");
+            else {
+                put(tag);
+                put(R"([gbw-textures] served the chunk table of data\ttdb\peds\ttdb_peds_2_3.ttpf)");
+                put(R"([gbw-textures] served the keys of data\ttdb\peds\ttdb_peds_2_3.ttpf)");
+            }
+            put("[vise-textures] standby: no .dgtex files");
+            return vise_status_t(VISE_OK);
+        }
         static constexpr const char* log[]={
             R"([vise-textures] swapped the chunk table of data\ttdb\peds\ttdb_peds_2_3.ttpf)",
             R"([vise-textures] served the keys of data\ttdb\peds\ttdb_peds_2_3.ttpf)",
@@ -182,6 +208,21 @@ int main(int argc,char**argv) {
         return vise_status_t(VISE_OK);
     };
     a.emit_event=[](void*,vise_str_view_t name,vise_str_view_t payload,uint32_t) {
+        if(std::string_view(name.data,name.len)=="gbw:bird_calls_7") {
+            const auto data=std::string_view(payload.data,payload.len);
+            if(data=="false") voiceClosed=true;
+            else if(data=="true" || data.size()==242) voiceReady=true;
+            else assert(false);
+        }
+        if(std::string_view(name.data,name.len)=="gbw:tequila_pool") {
+            assert(teq);
+            const auto id=std::string_view(payload.data,payload.len);
+            readback(colorObserver,game::view("gbw:plumage"),game::view("\"19#FFF\""));
+            readback(colorObserver,game::view("gbw:plumage"),game::view("\"FFF\""));
+            if(id=="\"20\"") readback(colorObserver,game::view("gbw:plumage"),game::view(blocked?"\"20#FFE\"":"\"20#FFF\""));
+            else if(id=="\"21\"") readback(colorObserver,game::view("gbw:plumage"),game::view(blocked?"\"21#FEF\"":"\"21#FFF\""));
+            else assert(id=="\"0\"");
+        }
         if(std::string_view(name.data,name.len)=="gbw:pool") {
             assert(std::string_view(payload.data,payload.len)==(clockMs>=12000?"0":"1"));
             readback(colorObserver,game::view("gbw:plumage"),game::view("\"FFF\""));
@@ -218,6 +259,40 @@ int main(int argc,char**argv) {
     reportedSize-=4096;
     game::host=&a;
     a.target_image(nullptr,&game::image);
+    kf::testDiscovery();
+#ifdef GBW_TEQUILA_NATIVE
+    testWildSpawn();
+    if(teq) {
+        using namespace kf;
+        Plumage colors;
+        colors.native=colors.subscribed=true;
+        auto key=R"([gbw-textures] served the keys of data\ttdb\peds\ttdb_peds_2_3.ttpf)";
+        auto table=R"([gbw-textures] served the chunk table of data\ttdb\peds\ttdb_peds_2_3.ttpf)";
+        colors.observe("[gbw-textures] serving pid=0 generation=9");
+        colors.observe(table);colors.observe(key);
+        assert(colors.source!=Plumage::Serving);
+        char tag[120];
+        for(unsigned i=9;i<=10;++i) {
+            std::snprintf(tag,sizeof tag,"[gbw-textures] serving pid=%lu generation=%u",static_cast<unsigned long>(GetCurrentProcessId()),i);
+            colors.observe(tag);
+            if(i==9) colors.observe(table);else colors.observe(key);
+        }
+        assert(colors.source!=Plumage::Serving);
+        colors.observe(table);colors.observe(key);
+        assert(colors.source==Plumage::Serving);
+        Plumage::receive(&colors,{},game::view("\"9#FFF\""));
+        assert(!colors.replied);
+        Plumage::receive(&colors,{},game::view("\"10#FFF\""));
+        dropModel=true;
+        assert(!colors.ecology(0));
+        dropModel=false;
+        assert(colors.ecology(2000));
+        assert(!colors.ecology(16000));
+        colors.observe("[gbw-textures] unloaded cleanly");
+        assert(!colors.replied && !colors.generation);
+        puts("PASS foreign PID, split provider epochs, stale reply, invalid model, lease expiry, unload");
+    }
+#endif
     Pools missing{};
     missing.update(0);
     assert(!missing.verified && !strcmp(missing.info,"Kingfisher key unresolved"));
@@ -292,10 +367,18 @@ int main(int argc,char**argv) {
     puts("PASS additive row 13, key conflict, independent population identity, sparrow unchanged, detach");
     population.verify(false);
     population.logged=false;
+    colorReady=providerLost=false;
     puts("PASS heron pool preflight, native readback failure rollback, retry, ownership and table refresh");
     assert(init(&a,&info)==VISE_OK && script && keyboard && hud);
     assert(slotReady);
-    puts(lmb?"PASS LMB native image uses PE TLS slot 7":
+#ifdef GBW_TEQUILA_NATIVE
+    for(unsigned i=0;i<64;++i) for(unsigned mods=0;mods<16;++mods) {
+        keyboard(nullptr,'K',1,mods);
+        keyboard(nullptr,'K',0,mods);
+    }
+    puts("PASS rejected bad image and timestamp; dispatched 2048 old K shortcut events");
+#endif
+    puts(teq?"PASS Tequila PC 0x0B073000 TLS 0":lmb?"PASS LMB native image uses PE TLS slot 7":
              "PASS compiled VISE task slot follows Vodka relocation from 0 to 23");
     // Load the optional menu after Kingfisher, matching the runner's order.
     // Only use the registry export. Do not initialize its game overlay.
@@ -308,6 +391,19 @@ int main(int argc,char**argv) {
     DeleteFiber(child);
     auto scale=[](){float f;memcpy(&f,birdRecord+0x1cc,4);return f;};
     assert(scale()==1.f);
+    printf("telemetry: %u starts, %u manual, %u exits, %u visible, %u deletes, %u requests, %u releases, %u prop\n",
+        unsigned(kf::t.starts),unsigned(kf::t.spawn),unsigned(kf::t.exits),unsigned(kf::t.fishVisible),unsigned(kf::t.deletes),
+        unsigned(kf::t.fishRequests),unsigned(kf::t.releases),unsigned(bool(kf::t.prop)));
+    if(blocked) {
+        assert(!colorReady && !population.logged && !kf::t.spawn && !kf::t.fishRequests);
+        population.verify(false);
+        shutdown(&a);
+        if(menuDll)FreeLibrary(menuDll);
+        FreeLibrary(dll);
+        assert(VirtualFree(fixture,0,MEM_RELEASE));
+        puts("PASS blocked native partial plumage for 29.6 s, stock population retained");
+        return 0;
+    }
     assert(population.logged);
     assert(colorReady && providerLost);
     puts("PASS compiled ASI accepts current pool events and marks retained maps after VISE standby");
@@ -316,13 +412,17 @@ int main(int argc,char**argv) {
     assert(kf::t.initialScale>=.5f && kf::t.initialScale<=1.1f && kf::t.fishScale>0 && kf::t.fishScale<.5f);
     assert(kf::t.starts>=3 && !kf::t.spawn && !kf::t.exits && kf::t.fishVisible && kf::t.deletes==1 &&
            kf::t.fishRequests==1 && !kf::t.releases && !kf::t.prop);
-    printf("PASS %.*s %.*s .asi entry + default callback, keyboard registered but never pressed\n",
+    printf("PASS %.*s %.*s .asi entry + default callback\n",
             int(info.name.len),info.name.data,int(info.version.len),info.version.data);
     shutdown(&a);
     assert(!resolveBird(Def::king));
     population.verify(false);
     puts("PASS compiled heron pools preserve all stock rows, add once and restore on unload");
     assert(scale()==1.f);
+#ifdef GBW_TEQUILA_NATIVE
+    assert(voiceReady && voiceClosed);
+    puts("PASS controller published Bird ID voice events and released the channel");
+#else
     kf::DebugScale debug{};
     assert(!debug.enabled);
     debug.enabled=true;debug.sync(true);
@@ -330,6 +430,7 @@ int main(int argc,char**argv) {
     debug.shutdown();
     assert(scale()==1.f);
     puts("PASS compiled 1x default, scale-relative prey, opt-in 10x and unload restoration");
+#endif
     if(menuDll) {
         assert(menuReady);
         FreeLibrary(menuDll);

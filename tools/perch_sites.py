@@ -19,22 +19,24 @@ TYPES = {0x832FB856, 0xF8E69766, 0x5A82762E, 0x7BAC33FE, 0x8A46FF03,
 
 # Native activity, output array, expected distinct anchors. The same sparrow
 # perch may also be a kingfisher candidate when it's near the shoreline.
+SPARROW_EAT = 0x7255BA00
 WILD = {
     0xDBCE0401: ('heronFishing', 1651),     # Animal_heron_catch_fish
-    0x7255BA00: ('blackbirdFeeding', 13670), # Animal_sparrow_eat
+    SPARROW_EAT: ('blackbirdFeeding', 13670),
     0x03006886: ('nightjarResting', 8275),   # Animal_sparrow_perched
 }
 
 
-# Additional local scenarios are habitat indicators only. Keep them separate
-# from the original shoreline and feeding indices. Hashes are lowercase
-# joaat("animal_<species>_<activity>").
+# Lowercase joaat("animal_<species>_<activity>"). Only birds provide
+# contact vectors. Rabbit and deer activity marks nearby cover and meadows.
 WADERS = {0x2D38D770, 0x190A337A, 0x4C1A2CE9, 0x90E7CB6A}  # heron, egret, ibis, crane
 SONGBIRDS = {0x03006886, 0x76B1608D, 0x7D30DF30}  # sparrow, cardinal, mockingbird
 WOODLAND = {0xD6184C34, 0xF8E69766, 0x34CC3991}  # owl, crow, parrot
+GROUND_FEEDERS = {0xA670BA80, 0x7471F626}  # Animal_crow_eat, Animal_turkey_eat
 REST = {0x850C194E, 0xCFD76E24, 0x6FBDA2B4}  # rabbit rest, deer rest/sleep
 GRAZE = {0x916188A3, 0x83941407}  # rabbit and deer grazing
-HABITAT = WADERS | SONGBIRDS | WOODLAND | REST | GRAZE
+MAMMALS = REST | GRAZE
+HABITAT = WADERS | SONGBIRDS | WOODLAND | MAMMALS | GROUND_FEEDERS | {SPARROW_EAT}
 
 
 def extract_sites(root, habitat=None):
@@ -57,7 +59,9 @@ def extract_sites(root, habitat=None):
                 if kind in TYPES:
                     points[xyz] = kind
                 if habitat is not None and kind in HABITAT and -3.142 <= yaw <= 3.142:
-                    habitat.setdefault(xyz, (kind, yaw))
+                    # A shared anchor must stay excluded regardless of file order.
+                    if kind in MAMMALS or xyz not in habitat:
+                        habitat[xyz] = (kind, yaw)
                 if kind in wild:
                     if not -3.142 <= yaw <= 3.142 or wild[kind].setdefault(xyz, yaw) != yaw:
                         raise ValueError(f'Invalid or conflicting scenario heading at {xyz}')
@@ -139,7 +143,21 @@ def habitats(root, anchors, wild):
     clearing = nearest(xyz[meadow])
     cover = nearest(xyz[shelter | (birds & activity({0xD6184C34}))])
     edge = nearest(xyz[birds | shelter])
-    feeding = nearest(np.array(list(wild[0x7255BA00])))
+    feeding = nearest(np.array(list(wild[SPARROW_EAT])))
+
+    # Nightjars can rest or launch from dry bird feeding sites. Exclude an
+    # 8 m horizontal radius around each mammal scenario, even across slopes.
+    # The native heading and elevation stay paired with the chosen site.
+    ground_birds = (dry & (np.abs(height)<.75) & (nearest(xyz[activity(MAMMALS)])>=8.) &
+                    activity(GROUND_FEEDERS | {SPARROW_EAT}))
+
+    def nightjar_sites(suitable):
+        candidates = ground_birds & suitable
+        preferred = candidates & activity(GROUND_FEEDERS)
+        # Use the blackbird's sparrow sites only where there is no alternative
+        # within one nightjar flight (50 m, Flock.h).
+        return select(preferred | (candidates & (nearest(xyz[preferred])>50.)))
+
     roles = {
         'heronRoost': select(elevated & (fish<=220.) &
                             (activity(WADERS) | (activity(WOODLAND) & (fish<=75.)))),
@@ -147,8 +165,8 @@ def habitats(root, anchors, wild):
                                 (activity(SONGBIRDS) | (feeding<=100.))),
         'nightjarRoost': select(birds & dry & (height<=7.) &
                                ((cover<=120.) | (clearing<=65.))),
-        'nightjarGround': select(shelter),
-        'nightjarHawking': select(meadow & (edge>=4.) & (edge<=120.)),
+        'nightjarGround': nightjar_sites(cover<=50.),
+        'nightjarHawking': nightjar_sites((clearing<=90.) & (edge>=4.) & (edge<=120.)),
     }
     if not all(roles.values()):
         raise ValueError('Incomplete terrestrial habitat index')

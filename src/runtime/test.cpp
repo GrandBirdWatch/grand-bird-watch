@@ -50,6 +50,9 @@ struct Test {
     V velocity{1,3,2},destination{};
     U corrections{};
     bool modelReady=true,holdSpawn=false,refuse=false,wrongModel=false;
+    bool firing{},hit{},rabbit{},carcass{},noList{};
+    V impact{},rabbitAt{};
+    static constexpr uint64_t cottontail=0x11407CE84A6C4684ull,marshRabbit=0x006B6DFC5EEB3E19ull;
     bool visible{},renderReady=true,projected=true,gone{};
     int alpha{};
     U reveals{},glints{},hour=12;
@@ -68,6 +71,11 @@ namespace vise_menu::scarlett {
 std::vector<NearbyPedEntry> find_nearby_peds(const natives::Invoker&,vise::NativeHandle player,
         vise::Vec3,float range,size_t maxResults) noexcept {
     auto& t=kf::t;
+    if(range==24.f) {
+        assert(player.lo==t.player.a && player.hi==t.player.b);
+        if(t.rabbit) return {{{2,12},t.cottontail}};
+        return {};
+    }
     assert(player.lo==t.player.a && range==120.f && maxResults>32);
     ++t.radiusScans;
     std::vector<NearbyPedEntry> list{{{2,12},kf::BirdDefinition::houseModel},{{3,13},kf::model}};
@@ -161,6 +169,7 @@ static vise_status_t VISE_CALL fake(void*,uint64_t native,vise_native_ctx_v1 *c)
     }
     case N::CAMERA::GET_FINAL_RENDERED_CAM_COORD:put(t.eye);break;
     case N::CLOCK::GET_CLOCK_HOURS:put(t.hour);break;
+    case N::MISC::GET_GAME_TIMER:put(100u);break;
     case N::CLOCK::GET_CLOCK_MINUTES:put(0);break;
     case N::GRAPHICS::DRAW_LIGHT_WITH_RANGE:
         assert(c->arg_count==7 && arg[2]==65 && arg[3]==185 && arg[4]==255);
@@ -216,14 +225,16 @@ static vise_status_t VISE_CALL fake(void*,uint64_t native,vise_native_ctx_v1 *c)
     case Ent::IS_ENTITY_A_PED:put(arg[0]!=4);break;
     case Ent::IS_ENTITY_AN_OBJECT:put(arg[0]==4);break;
     case Ent::GET_ENTITY_MODEL:
+        if(t.rabbit && arg[0]==2) {put(t.cottontail);break;}
         if(t.mixed && arg[0]>=10 && arg[0]<=17) {put(species[(arg[0]-10)%4].hash);break;}
         if(arg[0]>=10) {put(arg[0]%2?t.glossy:t.egret);break;}
         put(arg[0]==3 || arg[0]==5?t.currentBird:arg[0]==4?t.propHash:0x984A14C449F3CDB2ull);break;
     case Ent::GET_ENTITY_COORDS:
+        if(t.rabbit && arg[0]==2) {put(t.rabbitAt);break;}
         if(arg[0]>=10) {put(V{0,float(arg[0]),1});break;}
         if(arg[0]==1) {put(t.playerAt);break;}
         put(arg[0]==3?t.loc:arg[0]==4?t.fish:arg[0]==5?V{0,3,4}:V{});break;
-    case Ent::IS_ENTITY_DEAD:put(t.dead && arg[0]==3);break;
+    case Ent::IS_ENTITY_DEAD:put((t.dead && arg[0]==3) || (t.carcass && arg[0]==2));break;
     case Ent::IS_ENTITY_A_MISSION_ENTITY:put(t.mission);break;
     case Ent::GET_ENTITY_POPULATION_TYPE:put(t.population);break;
     case Ent::IS_ENTITY_IN_AIR:put(t.air);break;
@@ -239,13 +250,17 @@ static vise_status_t VISE_CALL fake(void*,uint64_t native,vise_native_ctx_v1 *c)
     case Ent::IS_ENTITY_ATTACHED_TO_ENTITY:assert(arg[0]==4 && arg[2]==3);put(t.pinned);break;
     case Ent::IS_ENTITY_ATTACHED:put(arg[0]==4 && t.pinned);break;
     case N::PED::IS_PED_RAGDOLL:
-    case N::PED::IS_PED_A_PLAYER:case N::PED::IS_PED_USING_ANY_SCENARIO:
-    case N::PED::IS_PED_SHOOTING:put(false);break;
+    case N::PED::IS_PED_A_PLAYER:case N::PED::IS_PED_USING_ANY_SCENARIO:put(false);break;
+    case N::PED::IS_PED_SHOOTING:put(t.firing);break;
+    case N::WEAPON::GET_PED_LAST_WEAPON_IMPACT_COORD:
+        assert(c->arg_count==3 && arg[0]==t.player.a && arg[1]==t.player.b && arg[2]%16==0);
+        if(t.hit) *reinterpret_cast<V*>(arg[2])=t.impact;
+        put(t.hit);break;
     case N::PED::IS_PED_FLEEING:put(t.flee);break;
     case N::PED::GET_PED_NEARBY_PEDS:
         ++t.pedLists;
         assert(c->arg_count==4);
-        *reinterpret_cast<uintptr_t*>(arg[2])=uintptr_t(&t.list);break;
+        if(!t.noList) *reinterpret_cast<uintptr_t*>(arg[2])=uintptr_t(&t.list);break;
     case Ent::GET_ENTITY_FORWARD_VECTOR:put(V{0,1,0});break;
     case N::WATER::GET_WATER_HEIGHT_NO_WAVES:
     case N::WATER::GET_WATER_HEIGHT: {
@@ -769,7 +784,7 @@ static void testMenu() {
         return row("野生鸟刷新").info_text;
     };
     for(bool refuse:{false,true}) {
-        t=Test{};c={};t.list.count=0;t.gone=true;t.water=false;
+        t=Test{};c={};t.list.count=0;t.gone=true;t.water=false;t.projected=false;
         heronPools.verified=std::size(HeronPools::targets);
         c.habitat.random.seed(30000);
         press("刷新附近野生鸟");step(10);step(310);
@@ -778,7 +793,7 @@ static void testMenu() {
         // Native bird disappears. The final checkpoint queues an async wild bird.
         t.newBird=false;t.removed|=1u<<5;t.waterbirds=1;t.water=true;step(8010);
         assert(c.refresh.pending==1 && refill()=="1 / 野生鸟刷新");
-        t.gone=false;t.refuse=refuse;step(8030);step(8050);
+        t.gone=false;t.refuse=refuse;step(8030);t.loc=t.spawnAt;step(8050);
         assert(!c.refresh.busy() && refill()==(refuse?"1 / 已完成":"2 / 已完成"));
         auto frozen=refill();
         t.refuse=false;c.enqueue(t.loc,{0,1,0},8100,false,true);
@@ -840,9 +855,11 @@ static void testMenu() {
     c.habitat.reset(0);c.flight.remember(t.kf,false);
     attempt(2);assert(!c.habitat.rolls);
     c.flight.birds.clear();
+    t.projected=false;
     c.samplePerches(100,t.player,{},group,false);
     assert(c.jobs.size()==1 && c.jobs.front().home==perchFixture);
-    c.spawnTick(100,t.player,0);c.spawnTick(120,t.player,0);
+    c.spawnTick(100,t.player,0);t.loc=t.spawnAt;c.spawnTick(120,t.player,0);
+    t.projected=true;
     assert(c.flight.wild(t.kf) && c.flight.owns(t.kf) && t.visible && !t.exits && !c.locator.tracking);
     attempt(430);assert(c.habitat.rolls==1 && std::strstr(c.habitat.info,"Native 0 | Mod 1"));
     assert(c.habitat.created==1 && natural().starts_with("未查找"));
@@ -1126,6 +1143,7 @@ static void testMenu() {
         else changeAction(k==1?"夜鹭静立观望":"夜鹰张嘴鸣叫");
         step(++now);drain();step(++now);step(++now);step(now+=1050);
         assert(t.oneShot && t.spawn==2 && t.starts==2 && c.preview.state==Preview::Playing && dist(t.loc,locked)<.0001f);
+        if(k==3) assert(t.hour==18 && c.song.test && c.song.playing && clips::same(t.active,nightCall));
         step(now+=t.active.ms+100);
         assert(c.preview.state==Preview::Held && dist(t.loc,locked)<.0001f && !c.song.playing);
         assert(reg.notify_int(row("生成方式").handle,0));step(++now);drain();
@@ -1182,9 +1200,9 @@ static void testMenu() {
             auto& b=c.flock.front();
             if(b.flight.active && !previous) ++flights;
             previous=b.flight.active;
-            assert(b.anchored && (!b.flight.active || !c.song.playing));
+            assert(b.anchored && !c.song.playing && b.motion.dict!=nightCall.dict);
         }
-        assert(t.beats && t.glide && flights>=2 && t.lateral>3.f && c.song.count>=2);
+        assert(t.beats && t.glide && flights>=2 && t.lateral>3.f && !c.song.count);
         t.hour=6;
         for(U frame=0;frame<250;++frame) step(now+=33);
         assert(clips::same(t.active,daySleep) && t.skin==NightjarOutfit::asleep && !c.song.playing);
@@ -1193,7 +1211,7 @@ static void testMenu() {
         t.playerAt.x+=.8f;step(++now);assert(!c.flock.front().anchored && t.exits==1);
         press("清除所有测试鸟");step(++now);drain();
         assert(c.flock.empty() && t.requests==t.releases);
-        puts("PASS natural camera spawn, dusk call / silent hunting flights / dawn sleep / close flush");
+        puts("PASS natural camera spawn, silent dusk hunting flights, dawn sleep and close flush");
     }
     for(U k=1;k<speciesCount;++k) {
         using Role=wildSites::Role;
@@ -1266,6 +1284,28 @@ static void testMenu() {
             step(now+=80000);assert(b.anchored && !c.song.playing && clips::same(t.active,daySleep));
             t.hour=18;step(++now);step(++now);
             assert(t.skin==NightjarOutfit::awake && !clips::same(t.active,daySleep));
+            b.moveAfter=~0u;
+            for(t.hour=18;t.hour<22;++t.hour) {
+                c.armSong(now,1);step(now+=61001);step(++now);
+                assert(!c.song.scheduled && !c.song.count && !c.song.playing && !c.song.source.valid());
+                assert(b.period && b.motion.dict!=nightCall.dict && t.skin==NightjarOutfit::awake);
+            }
+            step(++now);
+            assert(c.song.scheduled && c.song.delay>=21000 && c.song.delay<=61000 && !c.song.repeats);
+            step(now+=c.song.delay-1);assert(!c.song.playing);
+            step(++now);
+            assert(c.song.playing && !c.song.test && c.song.source==b.e && clips::same(t.active,nightCall));
+            t.hour=23;step(++now);t.hour=0;step(++now);
+            assert(c.song.playing && c.song.count==1 && clips::same(t.active,nightCall));
+            t.hour=21;step(++now);
+            assert(!c.song.playing && !c.song.source.valid() && !c.song.scheduled);
+            assert(b.anchored && b.motion.dict!=nightCall.dict && !clips::same(t.active,nightCall));
+            // Do not start a queued call if the clock changes before its dictionary loads.
+            t.hour=22;step(++now);t.loaded=false;step(now+=c.song.delay);
+            assert(b.motion.dict==nightCall.dict && !b.started && !c.song.playing);
+            t.hour=18;t.loaded=true;step(++now);
+            assert(b.motion.dict!=nightCall.dict && !c.song.playing && c.song.count==1);
+            t.hour=5;step(++now);
             assert(c.song.delay>=6000 && c.song.delay<=12000 && c.song.repeats>0);
             step(now+=13000);step(++now);
             assert(c.song.playing && !c.song.test && clips::same(t.active,nightCall));
@@ -1273,7 +1313,7 @@ static void testMenu() {
             assert(!c.song.playing && clips::same(t.active,daySleep));
             assert(t.outfitRequests==t.outfitReleases);
             t.hour=23;step(++now);assert(c.song.delay>=21000 && !c.song.repeats);
-            puts("PASS nightjar day sleep, eyes, dusk calls, longer night pauses and dawn silence");
+            puts("PASS nightjar dusk activity, 22:00 calls, midnight, clock jumps, 05:00 bursts and 06:00 silence");
         }
         assert(!c.locator.tracking && !c.census[k][0] && row("上次查找（120 米）").info_text=="未查找");
         const auto queries=t.pedLists;
@@ -1369,18 +1409,24 @@ static void testMenu() {
     }
     drain();assert(!check.enabled && check.passed==std::size(check.cases) && !previewEntity.valid() && !t.prop);
     puts("PASS opt-in field check, eight actions, no residual preview or prey");
-    t=Test{};c={};t.list.count=1;t.hour=22;
+    t=Test{};c={};t.list.count=1;t.hour=21;
     t.playerAt=wildSites::nightjarHawking[0].at;t.playerAt.y-=150;t.listener=t.playerAt;
     wildEnabled.store(true);heronPools.verified=1;
+    for(U k=1;k<speciesCount;++k) c.lastDraw[k]=now;
     c.armSong(now,1);step(now+=6100);
+    assert(!c.song.playing && !c.song.count && !c.song.scheduled);
+    t.hour=22;c.armSong(now,1);step(now+=6100);
     assert(c.song.playing && !c.song.source.valid() && dist(t.playerAt,c.song.at)>95.f);
-    step(now+=nightCall.ms+100);assert(!c.song.playing && c.song.count==1);
+    t.hour=19;step(++now);assert(!c.song.playing && c.song.count==1);
+    t.hour=0;c.armSong(now,1);step(now+=6100);
+    assert(c.song.playing && !c.song.source.valid());
+    step(now+=nightCall.ms+100);assert(!c.song.playing && c.song.count==2);
     assert(mixNightjar({0,180,0},{},0).left>.10f && !mixNightjar({0,250,0},{},0).right);
     assert(mixNightjar({120,0,0},{},0).right>mixNightjar({120,0,0},{},0).left);
     puts("PASS distant nightjar at real atlas site, stereo and 250 m cutoff");
     // Drive the real candidate selector in daytime at a known blackbird site.
     t=Test{};c={};t.list.count=1;t.water=false;t.hour=12;
-    t.playerAt={-4008,-3496,2.29f};c.dice.seed(11);
+    t.playerAt={-4008,-3496,2.29f};t.projected=false;c.dice.seed(11);
     c.lastDraw[1]=c.lastDraw[3]=now;
     heronPools.verified=std::size(HeronPools::targets);
     wildEnabled.store(true);
@@ -1810,9 +1856,74 @@ static void testFishingHours() {
     }
     shore::sites=perchFixture;t=Test{};
 }
+static void testWildSpawn() {
+    using namespace kf;
+    const V point{624.52f,2624.50f,4.92f};
+    const bool wasOn=wildEnabled.exchange(true);
+    for(U scenario=0;scenario<11;++scenario) {
+        t=Test{};Controller c;
+        t.playerAt={600,2624,5};t.list.count=0;t.projected=false;
+        t.loc=point;
+        c.enqueue(point,{0,1,0},100,false,true,false,nullptr,{},scenario%2+2);
+        t.modelReady=false;
+        c.spawnTick(120,t.player,0);
+        assert(!t.spawn && c.jobs.size()==1);
+        t.modelReady=true;
+        if(scenario==0) t.projected=true;
+        if(scenario==1) {t.rabbit=true;t.rabbitAt=point;t.list.count=1;}
+        if(scenario==2) {t.rabbit=t.carcass=true;t.rabbitAt={620,2624,4};}
+        if(scenario==3) {t.hit=true;t.impact=point;}
+        if(scenario==4) t.noList=true;
+        if(scenario==5) t.firing=true;
+        c.wildSpawn.observe(t.player,200);
+        c.spawnTick(200,t.player,0);
+        if(scenario<6) {
+            assert(c.jobs.empty() && !t.spawn && !t.deleteCalls && !t.released && !t.claims);
+            if(scenario==3) {
+                c.wildSpawn.observe(t.player,8000);
+                assert(!c.wildSpawn.quiet(point,8000) && c.wildSpawn.quiet({660,2624,5},8000));
+                assert(c.wildSpawn.quiet(point,45200));
+            }
+        } else {
+            assert(t.spawn==1 && c.jobs.front().task.active);
+            t.holdSpawn=true;c.spawnTick(250,t.player,0);t.holdSpawn=false;
+            if(scenario==6) t.projected=true;
+            if(scenario==7) {t.carcass=t.rabbit=true;t.rabbitAt=point;}
+            if(scenario==8) {t.dead=true;t.currentBird=t.marshRabbit;}
+            if(scenario==9) {t.firing=true;c.wildSpawn.observe(t.player,320);}
+            c.spawnTick(330,t.player,0);
+            assert(c.jobs.empty() && !t.released && !t.claims);
+            assert(t.deleteCalls==(scenario!=8 && scenario!=10));
+            assert(t.visible==(scenario==10) && c.flock.size()==(scenario==10));
+            if(scenario==10) {
+                t.currentBird=t.cottontail;t.dead=true;
+                c.flockTick(350,t.player,true,0);
+                LowFlight::relinquish(t.kf);
+                assert(c.flock.empty() && !t.deleteCalls && !t.released && !t.claims);
+            }
+        }
+        assert(t.modelRequests==t.modelReleases && !t.populate && !t.deferred);
+    }
+    t=Test{};
+    WildSpawn guard;
+    t.list.count=1;t.hit=t.rabbit=true;t.rabbitAt=t.impact=point;
+    guard.observe(t.player,100);
+    assert(guard.witness.e==t.sparrow && !guard.witness.dead);
+    t.carcass=true;guard.observe(t.player,300);
+    assert(guard.witness.dead);
+    t.removed=1u<<2;guard.observe(t.player,500);
+    assert(!guard.witness.e.valid() && !guard.quiet(point,20000));
+    t.removed=0;t.impact.y+=2;guard.observe(t.player,800);
+    assert(guard.witness.dead);
+    t.rabbit=false;guard.observe(t.player,1000);
+    assert(!guard.witness.e.valid() && !t.deleteCalls && !t.released && !t.claims);
+    wildEnabled.store(wasOn);t=Test{};
+    puts("PASS wild spawn: rabbit, hidden carcass, shot, delayed task, screen, missing list and reused handle");
+}
 int main() {
     using namespace kf;
     vise_host_api_v1 api{};api.invoke_native=fake;api.log=quiet;game::host=&api;
+    testWildSpawn();
     {
         Plumage p;
         p.subscribed=true;
@@ -2007,7 +2118,7 @@ int main() {
     c.samplePerches(1001,t.player,{},{},false);
     assert(c.jobs.size()==1 && c.habitat.rolls==1);
     Habitat::rateIndex=Habitat::standard;
-    for(U now=1016;now<3000;now+=16) tick(now);
+    for(U now=1016;now<3000;now+=16) {tick(now);if(now==1016) t.loc=t.spawnAt;}
     assert(t.spawn==1 && c.flight.wild(t.kf) && c.staying && c.automatic && !t.exits && t.rays==0);
     assert(dist(c.branch.base,perchFixture[0].at)<.001f && dist(t.loc,t.spawnAt)<.001f);
     puts("PASS off-screen winner without waterbirds spawned on a free native perch, held pose and started watch");

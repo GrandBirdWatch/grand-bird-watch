@@ -1,8 +1,10 @@
 """Small insert/edit lists against the player's local, validated 1.0.2.1 tables.
 
-Only the build records inputs. The installer can read them, never update them.
+Only the build records inputs in the persistent cache. An installer may supply
+its own verified, temporary originals for the duration of a single install.
 The VISE 0.9.x compatibility layer still needs a regular file per logical path.
 """
+from contextvars import ContextVar
 from hashlib import sha256
 import json
 import os
@@ -30,6 +32,7 @@ BASES = {
 
 
 KIT_BASE = BASES["mods/platform/packs/base/data/kitped_definitions.zmt"]
+temporary_bases = ContextVar("temporary_bases", default=None)
 
 
 def cache():
@@ -119,7 +122,7 @@ def apply(raw, base):
 def read_base(key):
     require(isinstance(key, str) and len(key) == 64 and all(c in "0123456789abcdef" for c in key),
             "Invalid table cache key")
-    file = checked(cache(), key)
+    file = checked(temporary_bases.get() or cache(), key)
     require(file.is_file() and digest(file) == key,
             "Missing or modified local table cache. Run Setup.ps1 -BuildOnly on this PC first.")
     return file.read_bytes()

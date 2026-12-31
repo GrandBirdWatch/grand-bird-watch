@@ -887,7 +887,7 @@ L.englishCompass = L.axes(L.ui.compass[1])
 L.compass, L.warmed = L.englishCompass, {}
 
 local Track
-local history = {limit=30,byKey={},species={},kinds=0,browseUntil=0}
+local history = {limit=30,byKey={},species={},sites={},kinds=0,browseUntil=0}
 local function rowKey(r) return r.key or r.id end
 local function selected()
     if not focus then return 1 end
@@ -917,106 +917,6 @@ local function position(h)
     if ok and finite(x) and finite(y) and finite(z) and math.abs(z) < 2700 then return x,y,z end
     return nil
 end
--- The selected sound source is independent of the
--- phone display and of the fixed last-call coordinates used on the radar.
-local Focus = (function()
-    local F = {}
-    local target, lit, delay, clock = nil, nil, 0, 0
-    local function paint(h, on)
-        -- GRAPHICS::_SET_HIGHLIGHT_FOR_ENTITY, native RGB vector, priority 5.
-        -- VISE flattens v3 to three scalar Luau arguments.
-        return pcall(vise.native.call,"0xD770CEF9B796C4AF","h,b,v3->",h,on,0.05,0.88,1.0)
-    end
-    local function identity(t)
-        -- An API failure is unknown, distinct from a retired generation.
-        local present = call("exists","h->b",t.h)
-        if present ~= true then
-            t.missing=t.missing or clock
-            if present==false and clock-t.missing>=5 then return false end
-            return nil
-        end
-        local model = call("modelOf","h->u64",t.h)
-        if type(model) ~= "string" then return nil end
-        model = string.upper(string.sub(model,3))
-        if model=="0000000000000000" or model=="FFFFFFFFFFFFFFFF" then return nil end
-        t.missing=nil
-        if byModel[model] ~= t.id or (t.model and model ~= t.model) then return false end
-        t.model = model
-        return true
-    end
-    local function release()
-        if not lit then return true end
-        local same = identity(lit)
-        if same == nil or (same and not paint(lit.h,false)) then
-            delay = 0.15
-            return false
-        end
-        lit = nil
-        return true
-    end
-    function F.clear()
-        target, delay = nil, 0
-        release()
-    end
-    function F.focus(r)
-        if not r or r.candidate or not r.id or not alive(r.handle) then
-            if target then F.clear() end
-            return
-        end
-        if target and target.h == r.handle and target.id == r.id then return end
-        target, delay = {h=r.handle,id=r.id,model=r.model}, 0
-        release()
-    end
-    local function active(me,slot)
-        -- IS_SPECIAL_ABILITY_ACTIVE takes a player ped, not a player index.
-        local ok,on = pcall(vise.native.call,"0x82569A0F4E9DDC34","h,i32->b",me,slot)
-        return ok and on == true
-    end
-    local function closeEnough(t,me)
-        local h = t.h
-        if h == me or call("dead","h->b",h) ~= false or call("dying","h->b",h) ~= false then return false end
-        local x,y,z = position(me)
-        local a,b,c = position(h)
-        return x and a and (x-a)^2+(y-b)^2+(z-c)^2 <= 900
-    end
-    function F.tick(dt,enabled)
-        if not (target or lit) then return end
-        clock+=dt
-        delay -= dt
-        if enabled == false then
-            if lit and delay <= 0 then release() end
-            return
-        end
-        if delay > 0 then return end
-        if lit ~= target and not release() then return end
-        if not target then return end
-        delay = if lit then 0 else 0.08
-        local me = call("ped","->h")
-        if not alive(me) or not (active(me,0) or active(me,1)) then release() return end
-        local valid = identity(target)
-        if valid == false then
-            -- Never substitute the nearest bird of the same species.
-            target, lit = nil, nil
-            return
-        end
-        if not valid then delay=0.1 return end
-        if not closeEnough(target,me) then release() return end
-        if not lit then
-            if paint(target.h,true) then
-                lit, delay = target, 0
-                say("focus submitted bird=" .. target.id)
-            else
-                delay = 1
-            end
-        end
-    end
-    function F.shutdown(reason)
-        -- VISE permits native calls on watched removal and script swap.
-        if reason ~= "shutdown" then F.clear() end
-        target,lit = nil,nil
-    end
-    return F
-end)()
 
 -- Keep confirmed contacts separate from the short pre-open buffer. Only the
 -- species and its fixed world point survive a script/session change. Old
@@ -1176,9 +1076,20 @@ if gridOwnsPictures and vise.events and vise.events.on then
 end
 
 local lastCueLog, lastPacketLog, lastScanLog = {}, -10, -10
--- Keep the full generation-bearing handle. "preview" and "distant" cannot collide with a 16-byte entity.
+-- Entity callers keep their full generation-bearing handle.
 local function pulse(source,id,wx,wy,wz,kind,stamp,sampled,model)
     if not (finite(wx) and finite(wy) and finite(wz)) or math.abs(wz)>=2700 then return end
+    local anonymous = source=="preview" or source=="distant"
+    if anonymous then
+        -- These channels have no bird handle. Freeze each playback at its
+        -- first sample and give other sites independent rows and map pins.
+        local site = history.sites[source]
+        if not site or not pulses[site] or pulses[site].stamp~=stamp then
+            site = string.format("%s:%.3f,%.3f,%.3f",source,wx,wy,wz)
+            history.sites[source] = site
+        end
+        source = site
+    end
     local p = pulses[source]
     if p and p.id~=id then p=nil end
     -- A slow pool can revisit a continuously calling bird after the live
@@ -1194,7 +1105,7 @@ local function pulse(source,id,wx,wy,wz,kind,stamp,sampled,model)
         p = {id=id, key=key, model=model, first=time, wx=wx, wy=wy, wz=wz,
             previous=p and not p.ignored and p.seen, lastStamp=stamp or lastStamp,
             resume=if not stamp and p and p.stamp then p else nil,
-            kind=kind, stamp=stamp, handle=if source=="preview" or source=="distant" then nil else source}
+            kind=kind, stamp=stamp, handle=if anonymous then nil else source}
         pulses[source] = p
         if not lastCueLog[id] or time-lastCueLog[id] >= 4 then
             say("scanner=20 cue=" .. kind .. " bird=" .. id .. " open=" .. tostring(opened))
@@ -2010,7 +1921,6 @@ local guiding, lastOrigin
 local function dropGuidance()
     guiding,lastOrigin=nil,nil
     Radar.clear()
-    Focus.clear()
 end
 
 -- A pin owns a history row, never its moving entity. Only an explicit
@@ -2727,6 +2637,7 @@ local function resetListener()
     Track.stop("reset")
     dropGuidance()
     table.clear(pulses)
+    table.clear(history.sites)
     batch, last, backend, voicePacket = nil, nil, nil, nil
     nearbyRows, watch, tracked = {}, {}, {}
     cursor, checkAt, due = 1, 0, time
@@ -3214,16 +3125,9 @@ local function updateGuidance(dt)
     local origin=Track.live or (goal and (goal.first or goal))
     if goal and origin~=lastOrigin then
         Radar.focus(goal,Track.live~=nil,Track.target~=nil)
-        Focus.focus(goal)
         lastOrigin=origin
     end
     Radar.tick(dt)
-    local enabled=false
-    if goal and goal.handle and not goal.lost and not menuBusy and g.available() and vise.native.available() then
-        local ok,busy=pcall(inCall)
-        enabled=ok and not busy
-    end
-    Focus.tick(dt,enabled)
 end
 local lastError, errorAt, navigationErrorAt = nil, 0, 0
 vise.on_tick(function(dt)
@@ -3249,7 +3153,6 @@ vise.on_unload(function(reason)
     if stopped then return end
     stopped = true
     Radar.shutdown(reason)
-    Focus.shutdown(reason)
     guiding,lastOrigin=nil,nil
     if reason~="reload" then journal.flush() end
     if reason=="shutdown" then return end

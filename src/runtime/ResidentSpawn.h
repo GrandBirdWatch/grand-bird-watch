@@ -29,7 +29,10 @@ void drawBird(U k,bool wild,Entity player,V p,U now,bool fixed=false) {
         for(int i=0;i<5;++i) {
             if(!wildSites::locate(k,role,p,dice(),mode,at,dir)) break;
             if(!safeSite(role,at)) continue;
-            if(std::any_of(others.begin(),others.end(),[&](V other){return dist(other,at)<.8f;})) continue;
+            if(wild && !wildSpawn.candidate(at,now)) continue;
+            if(std::any_of(others.begin(),others.end(),[&](V other){
+                return wild?std::hypot(other.x-at.x,other.y-at.y)<3.f:dist(other,at)<.8f;
+            })) continue;
             placeBird(k,role,at,dir,now,wild,fixed);return;
         }
     }
@@ -127,13 +130,13 @@ void flockTick(U now,Entity player,bool active,U cmd) {
     }
     const U hour=active?invoke<U>(N::CLOCK::GET_CLOCK_HOURS):24;
     const bool night=nightTime(hour);
-    if(!night) song.scheduled=false;
+    if(!nightjarCallTime(hour)) song.scheduled=false;
     else if(!song.scheduled || song.twilight!=peak(hour)) {
         song.twilight=peak(hour);
         song.repeats=song.twilight?1+dice()%2:0;
         armSong(now,song.twilight?6000+dice()%6001:21000+dice()%40001);
     }
-    bool due=night && now-song.base>=song.delay && !song.playing &&
+    bool due=song.scheduled && now-song.base>=song.delay && !song.playing &&
         !(preview.kind==3 && preview.clip.dict==nightCall.dict &&
           (preview.state==Preview::Playing || preview.state==Preview::Starting));
     const bool find=selected && (cmd&FindSpecies);

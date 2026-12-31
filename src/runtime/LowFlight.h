@@ -3,6 +3,9 @@ struct LowFlight {
     struct Bird {Entity e;bool own;U steer{},downSince{},retry{},stillSince{},wetSince{};V previous{};bool wild{};
         V water{}; U born{},returnAt{},perchTry{};bool called{},forager{};
         const shore::Point* home{};V facing{};U pose{},cursor{};Motion idle=rest;bool dying{};
+#ifdef GBW_TEQUILA_NATIVE
+        uint64_t arrived{};
+#endif
     };
     bool restRequested{},deathRequested{};
     std::list<Bird> birds;
@@ -26,6 +29,9 @@ struct LowFlight {
         if(own) natural={};
         for(auto& b:birds) if(b.e==e) {b.own|=own;b.wild|=wild;return;}
         birds.push_back({e,own});birds.back().wild=wild;
+#ifdef GBW_TEQUILA_NATIVE
+        birds.back().arrived=++arrivalSerial;
+#endif
     }
     void park(Entity e,const shore::Point* home,V facing,U now,V water={}) {
         for(auto& b:birds) if(b.e==e) {
@@ -164,7 +170,8 @@ struct LowFlight {
     // Return an owned ped to the engine exactly once. Do not run any tasks
     // on a corpse, take over a player, or detach someone else's cargo.
     static void relinquish(Entity e) {
-        if(ENTITY::IS_ENTITY_ATTACHED(e) || PED::IS_PED_A_PLAYER(e)) return;
+        if(!exists(e) || !speciesModel(invoke<uint64_t>(Ent::GET_ENTITY_MODEL,e)) ||
+           !invoke<bool>(Ent::IS_ENTITY_A_PED,e) || ENTITY::IS_ENTITY_ATTACHED(e) || PED::IS_PED_A_PLAYER(e)) return;
         alignas(16) Entity handle=e;
         invoke<void>(Ent::SET_PED_AS_NO_LONGER_NEEDED,&handle);
     }

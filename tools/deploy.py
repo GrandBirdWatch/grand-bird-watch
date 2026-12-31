@@ -40,8 +40,9 @@ def outside_game(path):
         # A downloads directory may contain a loose EXE alongside other projects.
         exe = (folder/"game_scarlett_master.exe").exists()
         archives = (folder/"data.rpf").exists() or (folder/"common.rpf").exists()
-        game_root = (exe and (folder in (path, path.parent) or archives or (folder/STORE).exists())
-                     or ((folder/"data.rpf").exists() and (folder/"common.rpf").exists()))
+        game_root = (exe and (folder == path or archives or (folder/"packs.rpf").is_file()
+                             or (folder/"appdata0.rpf").is_file() or (folder/"data/ttdb").is_dir())
+                     or (folder/"audio.rpf").is_file() or ((folder/"data.rpf").exists() and (folder/"common.rpf").exists()))
         require(not game_root,
                 f"Game directory is read-only. Choose an external path outside {folder}")
     return path

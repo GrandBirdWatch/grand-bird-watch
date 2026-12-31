@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <charconv>
 #include <algorithm>
 #include <array>
 #include <iterator>
@@ -75,6 +76,9 @@ static bool speciesModel(uint64_t hash) {
     for(const auto& s:species) if(s.hash==hash) return true;
     return false;
 }
+#ifdef GBW_TEQUILA_NATIVE
+static bool acceptWild=true;
+#endif
 static std::atomic<bool> wildEnabled{true};
 static_assert(std::size(path)==415 && hunt.ms==2300);
 static_assert(LAND<hits[0] && hits[std::size(hits)-1]<=STUN && STUN<TURN &&
@@ -116,11 +120,27 @@ struct MealTiming {
         return std::min(elapsed,playMs);
     }
 };
-enum Command : U { TestHunt=1, Report=2, Spawn=4, PreviewCall=8, StopTest=16, Locate=32, Perch=64, ToggleScale=128, PreviewSing=256, RespawnNearby=512, SpawnPerched=1024, PlayPreview=2048, ClearPreview=4096, StrikePreview=8192, ClearBirds=16384, SiteSpawn=32768, FindSpecies=65536, ViewSpawn=131072, SleepPreview=262144, CallPreview=524288, WatchPreview=1048576, WalkPreview=2097152, PullPreview=4194304, AlarmPreview=8388608, ReloadBirds=16777216, SongPreview=33554432, WingPreview=67108864 };
+enum Command : U { TestHunt=1, Report=2, Spawn=4, PreviewCall=8, StopTest=16, Locate=32, Perch=64, ToggleScale=128, PreviewSing=256, RespawnNearby=512, SpawnPerched=1024, PlayPreview=2048, ClearPreview=4096, StrikePreview=8192, ClearBirds=16384, SiteSpawn=32768, FindSpecies=65536, ViewSpawn=131072, SleepPreview=262144, CallPreview=524288, WatchPreview=1048576, WalkPreview=2097152, PullPreview=4194304, AlarmPreview=8388608, ReloadBirds=16777216, SongPreview=33554432, WingPreview=67108864, FindLatest=134217728 };
 static std::atomic<U> commands{},spawnClicks{},perchClicks{};
 constexpr U animations=PlayPreview|StrikePreview|SongPreview|WingPreview|SleepPreview|CallPreview|WatchPreview|WalkPreview|PullPreview;
 constexpr U testActions=animations|PreviewCall|PreviewSing|AlarmPreview|TestHunt|Perch;
 constexpr U exclusiveActions=testActions|ClearBirds|ClearPreview|StopTest;
+#ifdef GBW_TEQUILA_NATIVE
+constexpr U findActions=Locate|FindLatest;
+constexpr U fieldCommands=findActions|Report|ReloadBirds;
+static uint64_t arrivalSerial{}; // Only advanced on the script thread.
+constexpr U menuCommands=fieldCommands|exclusiveActions;
+constexpr U observation(U cmd) { return cmd & menuCommands; }
+static void queueCommand(U command) {
+    // Overlay callbacks enqueue only one preview. Report, locate and reload
+    // are independent; free spawning, scale and refresh stay unavailable.
+    const U next=observation(command);
+    U previous=commands.load();
+    const U replace=(next&exclusiveActions?exclusiveActions:0)|(next&findActions?findActions:0);
+    while(!commands.compare_exchange_weak(previous,(previous&~replace)|next)) {}
+
+}
+#else
 static void queueCommand(U command) {
     // UI and keyboard producers share one replaceable test slot. Keep
     // unrelated requests (report, map, etc.) intact in the same frame.
@@ -128,9 +148,12 @@ static void queueCommand(U command) {
     const U replace=command&(exclusiveActions|ViewSpawn|SiteSpawn)?exclusiveActions|ViewSpawn|SiteSpawn:0;
     while(!commands.compare_exchange_weak(old,(old&~replace)|command)) {}
 }
+#endif
 static void VISE_CALL key(void*,U vk,int32_t down,U modifiers) {
     if (down && modifiers==(VISE_KEY_MOD_CTRL|VISE_KEY_MOD_SHIFT)) {
+#ifndef GBW_TEQUILA_NATIVE
         if (vk=='K') queueCommand(TestHunt);
+#endif
         if (vk=='J') commands.fetch_or(Report);
     }
 }
@@ -381,6 +404,7 @@ static float birdScale(Entity e) {
 #include "Respawn.h"
 #include "Habitat.h"
 #include "WildSites.h"
+#include "WildSpawn.h"
 #include "SpawnMap.h"
 static Entity findBait(V origin,uint64_t hash=tigerShark) {
     for(bool mission : {false,true}) {
@@ -522,6 +546,7 @@ struct Controller {
     std::list<SpawnJob> jobs;
     Respawn refresh;
     Habitat habitat;
+    WildSpawn wildSpawn;
     // Find is a one-shot command. The only persistent work is projection
     // of one selected entity. A missing bird never triggers another search.
     void findKingfisher(Entity player,V p,U now) {
@@ -546,6 +571,9 @@ struct Controller {
     Entity testBird{};
     #include "Flock.h"
     #include "TestCleanup.h"
+#ifdef GBW_TEQUILA_NATIVE
+    #include "tequila/FindBird.h"
+#endif
     void enqueue(V at,V dir,U now,bool fishing,bool wild=false,bool refill=false,
                  const shore::Point* home=nullptr,V water={},U kind=0) {
         if(std::none_of(jobs.begin(),jobs.end(),[&](auto& j){return j.kind==kind;}))
@@ -620,7 +648,11 @@ struct Controller {
             const auto hash=species[job.kind].hash;
             const bool loaded=invoke<bool>(Stream::HAS_MODEL_LOADED,hash);
             const bool cancelled=job.previewTicket?job.previewTicket!=preview.ticket:
+#ifdef GBW_TEQUILA_NATIVE
+                job.wild?(!acceptWild || (job.kind && !wildEnabled.load())):job.generation!=generation[job.kind];
+#else
                 job.wild?(job.kind && !wildEnabled.load()):job.generation!=generation[job.kind];
+#endif
             if(cancelled && !job.task.active) {
                 it=drop(it);continue;
             }
@@ -636,6 +668,10 @@ struct Controller {
                 } else if(!loaded) {
                     if(now-job.queued<18000) {++it;continue;}
                     reason="model load timed out";
+                } else if(job.wild && !wildSpawn.clear(player,job.point,now)) {
+                    WildSpawn::trace("blocked before submit",job.kind,job.point);
+                    if(job.refill) refresh.complete({});
+                    it=drop(it);continue;
                 } else {
                     auto p=job.point;
                     if(sdk::submit_ped_create_task(inv,hash,{p.x,p.y,p.z},job.heading,job.task,&reason)) {
@@ -655,6 +691,27 @@ struct Controller {
                 Entity e{handle.lo,handle.hi};
                 if(result>0 && matchesBird(e,job.kind)) created=e;
                 else reason=refused?"game refused spawn":"no matching entity";
+            }
+            if(job.wild && created.valid()) {
+                const V actual=pos(created);
+                // Never reveal, claim or delete a mismatched or repurposed
+                // task result. A host-created ped should be at the requested site.
+                if(!valid(actual) || dist(actual,job.point)>3.f ||
+                   !invoke<bool>(Ent::IS_ENTITY_A_PED,created) || PED::IS_PED_A_PLAYER(created) ||
+                   ENTITY::IS_ENTITY_ATTACHED(created) || ENTITY::IS_ENTITY_DEAD(created) ||
+                   invoke<bool>(N::PED::_IS_PED_DYING,created)) {
+                    WildSpawn::trace("rejected result",job.kind,actual,created);
+                    if(job.refill) refresh.complete({});
+                    it=drop(it);continue;
+                }
+                if(!cancelled && (!wildSpawn.clear(player,actual,now,created) ||
+                   !wildSpawn.candidate(job.point,now) || invoke<bool>(Ent::IS_ENTITY_ON_SCREEN,created))) {
+                    WildSpawn::trace("blocked after submit",job.kind,actual,created);
+                    Preview::remove(created,job.kind);
+                    if(job.refill) refresh.complete({});
+                    it=drop(it);continue;
+                }
+                if(!cancelled) WildSpawn::trace("accepted",job.kind,actual,created);
             }
             if(cancelled) {
                 if(created.valid()) {
@@ -908,6 +965,7 @@ struct Controller {
         if(d>Respawn::radius-.1f || d<(wild?6.f:1.f) || taken(at) || !shore::dry(at)) return false;
         if(std::any_of(others.begin(),others.end(),[&](V other){return dist(other,at)<.6f;})) return false;
         if(!wild) return PerchSearch::onScreen(at);
+        if(PerchSearch::onScreen(at)) return false;
         return std::none_of(jobs.begin(),jobs.end(),[&](const auto& j){
             return j.wild && Habitat::samePatch(at,j.point);});
     }
@@ -1373,12 +1431,28 @@ struct Controller {
         status(withPrey?"carrying catch to perch":"returning to branch without fish");
     }
     void tick(U now,Entity player,bool ready,U cmd,U clicks=0,U perched=0) {
+#ifdef GBW_TEQUILA_NATIVE
+#ifndef KF_TEST
+        cmd=observation(cmd);
+        clicks=perched=0;
+#endif
+        // The existing controller can finish a resident's motion if the
+        // Tequila texture lease expires. Never start a new test until ready.
+        if(!acceptWild) {
+            cmd&=~U(testActions);
+            cleanup.next&=~U(testActions);
+            if(std::any_of(jobs.begin(),jobs.end(),[](const auto& job){return !job.wild;}))
+                cmd|=ClearBirds;
+        }
+#else
         if(cmd&SpawnPerched) ++perched;
         if(cmd&ToggleScale) debugScale.enabled=!debugScale.enabled;
         debugScale.sync(clicks || perched || (cmd&(ToggleScale|TestHunt)));
         if(cmd&ToggleScale) feedback=debugScale.owned?"10x - spawn a new bird":
             debugScale.enabled?"Waiting for model":"1x - spawn a new bird";
+#endif
         const bool active=ready && exists(player) && !ENTITY::IS_ENTITY_DEAD(player);
+        if(active) wildSpawn.observe(player,now);
         const U kind=selectedSpecies.load();
         const bool switched=kind!=selected;
         if(switched) {
@@ -1430,10 +1504,21 @@ struct Controller {
         const U priorPhase=refresh.phase;
         refresh.update(now,player,active,flight);
         const bool checkpoint=priorPhase!=refresh.phase && !refresh.stopped;
+#ifdef GBW_TEQUILA_NATIVE
+        if(!active && !exists(player)) {clearSightings();locator.off();}
+        if(cmd&findActions) {
+            if(active) findBird(player,pos(player),now,(cmd&FindLatest)!=0);
+            else locator.off();
+        }
+        locator.update(player,now,active);
+        if((cmd&(findActions|Report)) && locator.tracking)
+            status(locator.info);
+#else
         if(active && (cmd&Locate) && !selected) findKingfisher(player,pos(player),now);
         locator.update(player,now,active);
         if(((cmd&(Locate|Report)) || (locator.tracking && now==locator.since)) && locator.tracking)
             status(locator.info);
+#endif
         whistle.update(now,active,subject);
         if(!active) {
             flight.natural={};
@@ -1450,6 +1535,7 @@ struct Controller {
             return;
         }
         bool began=false;
+#if !defined(GBW_TEQUILA_NATIVE) || defined(KF_TEST)
         if(cmd&RespawnNearby) {
             if(checkpoint || refresh.busy() || std::any_of(jobs.begin(),jobs.end(),[](const auto& j){return j.wild && !j.kind;}))
                 feedback="正在刷新";
@@ -1463,6 +1549,7 @@ struct Controller {
                 feedback="正在刷新附近野生鸟";
             }
         }
+#endif
         if(heronPools.verified==std::size(HeronPools::targets) && !began) {
             if(checkpoint && priorPhase>=2) {
                 samplePerches(now,player,p,refresh.observed,true);
@@ -1473,7 +1560,7 @@ struct Controller {
         // The last scan can still queue a bird. Wait for the actual task result.
         if(checkpoint && !began) refresh.report();
         if(mode==Mode::Idle && !cleanup.busy && preview.state==Preview::Empty && !refresh.busy() &&
-           !pending.waiting && !(cmd&(Locate|FindSpecies|TestHunt|Perch))) discoverFishers(player,p,now);
+           !pending.waiting && !(cmd&(Locate|FindSpecies|FindLatest|TestHunt|Perch))) discoverFishers(player,p,now);
         flight.update(now,player,p,subject.valid()?subject:testBird,whistle);
         perched=manualKingSlots(perched);
         for(U i=0;i<perched;++i) if(!spawnOnPerch(player,p,now)) {
@@ -1763,7 +1850,12 @@ struct Controller {
 };
 
 #include "kingfisher/FlightSheen.h"
+#ifdef GBW_TEQUILA_NATIVE
+#include "tequila/Plumage.h"
+#include "BirdCallEvents.h"
+#else
 #include "Plumage.h"
+#endif
 #include "DebugMenu.h"
 #include "FieldCheck.h"
 #include "HotReload.h"
@@ -1780,14 +1872,22 @@ static void run() {
     status("Nightjar: Tiantian Zhao, xeno-canto.org/815589, 1.75-6.85 s, filtered, CC BY-NC-SA 4.0 https://creativecommons.org/licenses/by-nc-sa/4.0/");
     status("Call: Marie-Lan Taÿ Pamart, xeno-canto.org/476785, excerpt 4.06-6.10s, filtered, CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/");
     status("Sing: Jairam Vijayan, xeno-canto.org/758306, excerpt 8.43-9.32s, filtered, CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/");
+#ifdef GBW_TEQUILA_NATIVE
+    status("Animation previews enabled. Ctrl+Shift+J status");
+#else
     status("ambient hunting enabled; Ctrl+Shift+K test near water, Ctrl+Shift+J status");
+#endif
     for(U i=1;i<speciesCount;++i) {
         auto& d=additionalNames[i-1];
         d.index=i;d.stopped=discovery.stopped;d.ui=discovery.ui;
     }
     scriptResources=std::make_unique<ScriptResources>();
     auto& c=scriptResources->c;
+#ifdef GBW_TEQUILA_NATIVE
+    bool established=false;
+#else
     FieldCheck check;check.configure();
+#endif
     auto& map=scriptResources->map;
     if(!reload::handoff(*scriptResources,false,invoke<U>(N::MISC::GET_GAME_TIMER)))
         status("GBW ignored an incompatible previous cleanup receipt");
@@ -1802,21 +1902,47 @@ static void run() {
         bool ready=invoke<bool>(N::CAMERA::IS_SCREEN_FADED_IN) && exists(player)
                 && !invoke<bool>(N::ANIMSCENE::_IS_CUTSCENE_PLAYING);
         plumage.tick(now,game::host,ready);
+#ifdef GBW_TEQUILA_NATIVE
+        auto cmd=observation(commands.exchange(0));
+#else
         auto cmd=commands.exchange(0);
         const U clicks=spawnClicks.exchange(0),perched=perchClicks.exchange(0);
+#endif
         if((cmd&ReloadBirds) || update.phase!=HotReload::Running) {
             if(update.tick(c,map,now,ready,(cmd&ReloadBirds)!=0,HotReload::resolve())) {
                 menu::poll(c,true);scriptWait(0);continue;
             }
             cmd&=~U(ReloadBirds);
         }
+#ifdef GBW_TEQUILA_NATIVE
+        if(ready) {
+            acceptWild=plumage.ecology(now);
+            if(acceptWild) {
+                heronPools.update(now);
+                established=established || heronPools.verified==std::size(HeronPools::targets);
+            }
+            else if(heronPools.verified) heronPools.restore();
+        }
+        // Existing residents keep their motion and can retire normally while
+        // new ambient requests are blocked. Loss of the file provider is not
+        // a player fade, and must not abort a fish or a perch in progress.
+        c.tick(now,player,ready && (acceptWild || established),cmd);
+        if(ready && !acceptWild) c.feedback=plumage.waitReason();
+        birdCallEvents.tick(c,now,game::host);
+#else
         if(ready) heronPools.update(now);
         cmd=check.tick(c,now,ready,cmd);
         c.tick(now,player,ready,cmd,clicks,perched);
+#endif
         // Fading into the pause map should not remove the markers it displays.
         map.update(now,ready || (map.mode && exists(player)),player);
+#ifdef GBW_TEQUILA_NATIVE
+        const bool lit=ready && (acceptWild || established) && sheen::update(c);
+        menu::poll(c,cmd!=0);
+#else
         const bool lit=ready && sheen::update(c);
         menu::poll(c,cmd!=0 || clicks!=0 || perched!=0);
+#endif
         scriptWait((!c.cleanup.busy || c.cleanup.blocked) && !previewEntity.valid() && !c.needsFlockFrames() && !lit && !c.flight.restRequested && c.mode==Mode::Idle && c.jobs.empty() && !c.locator.tracking?(c.whistle.caller.valid()?40:100):0);
     }
 }
@@ -1832,10 +1958,13 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info) {
     const bool mapped=birdTls::init();
     char line[96];
     std::snprintf(line,sizeof line,"%s spawn TLS slot %d (%s) pid=%lu",projectVersion,kf::activeSlot(game::image.base_address),
-                  mapped?"Vodka":game::image.image_size==game::lmb091Bytes?"LMB native":"default",
+                  mapped?"Vodka":game::image.image_size==game::lmb091Bytes?"LMB native":game::image.image_size==game::tequilaPCBytes?"Tequila PC":"default",
                   static_cast<unsigned long>(GetCurrentProcessId()));
     kf::status(line);
     kf::BirdDefinition::connect();
+#ifdef GBW_TEQUILA_NATIVE
+    kf::acceptWild=game::image.image_size!=game::tequilaPCBytes;
+#endif
     kf::plumage.connect(host);
     vise_handle_t handle{};
     if(host->register_hud && game::available("overlay_draw") &&
@@ -1848,6 +1977,9 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info) {
     return result;
 }
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1*) {
+#ifdef GBW_TEQUILA_NATIVE
+    kf::birdCallEvents.shutdown(game::host);
+#endif
     kf::reload::shutdown();
     kf::heronPools.restore();
     kf::BirdDefinition::disconnect();

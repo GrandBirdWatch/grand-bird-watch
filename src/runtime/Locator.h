@@ -85,7 +85,9 @@ struct Locator {
     }
     void update(Entity player,U now,bool active) {
         if(!tracking) return;
-        if(now-since>=60000 || !matchesBird(target,kind)) {
+        if(now-since>=60000 || target==previewEntity || !matchesBird(target,kind) ||
+           ENTITY::IS_ENTITY_DEAD(target) || ENTITY::IS_ENTITY_ATTACHED(target) ||
+           invoke<bool>(N::PED::_IS_PED_DYING,target)) {
             const bool expired=now-since>=60000;
             if(!expired) status("tracked bird no longer exists");
             target={};tracking=false;publish({});

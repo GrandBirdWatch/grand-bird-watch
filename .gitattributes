@@ -1,5 +1,7 @@
 * text=auto eol=lf
 *.wav binary
 docs/art/grand-bird-watch-poster-v3.png binary
+docs/art/*.jpg binary
+docs/screenshots/*.jpg binary
 assets/fonts/gbw_glyphs_18_f7539447.png binary
-*.cmd text eol=crlf
+*.bat text eol=crlf

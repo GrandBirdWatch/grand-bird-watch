@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][string]$Names,
     [string]$Runner,
     [string]$Zig,
-    [string]$Output = (Join-Path $PSScriptRoot 'dist/Grand-Bird-Watch'),
+    [string]$Output = (Join-Path $PSScriptRoot 'build/standard'),
     [switch]$BuildOnly,
     [switch]$Grid,
     [switch]$UseSystemPython

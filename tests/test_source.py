@@ -15,7 +15,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 from flock import BLACKBIRD_ALARMS, BLACKBIRD_SONGS, BLACKBIRD_WALKS, EXTRA, motion_files
 import progress_card as grid
 
-POSTER = "docs/art/grand-bird-watch-poster-v3.png"
+POSTER = "docs/art/grand-bird-watch-poster-v3.jpg"
+POSTER_SOURCE = Path(POSTER).with_suffix(".png").as_posix()
 GLYPHS = "assets/fonts/gbw_glyphs_18_f7539447.png"
 
 
@@ -65,25 +66,63 @@ class Source(unittest.TestCase):
                          "f7a5933382edd2c0860078246129b08bd5cb2f5d522edcfe7585d45aac27763b")
         self.assertIn(Path(GLYPHS).stem, source)
 
-    def test_readme_poster(self):
-        with (ROOT / POSTER).open("rb") as f:
+    def test_readme_images(self):
+        import manage
+        from PIL import Image
+        with (ROOT / POSTER_SOURCE).open("rb") as f:
             self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
+        photos = {p for p in manage.README_MEDIA if p.endswith(".jpg")}
+        self.assertIn(POSTER, photos)
+        self.assertEqual(len(photos), 6)
+        bird_grid = [f"docs/screenshots/{key}.jpg" for key in ("night-heron", "blackbird", "nightjar")]
+        phone_grid = ["docs/screenshots/bird-id-keyboard.jpg", "docs/screenshots/bird-id-gamepad.jpg"]
+        for path in photos:
+            self.assertLess((ROOT / path).stat().st_size, 300_000, path)
+            with Image.open(ROOT / path) as im:
+                self.assertEqual((im.format, im.mode), ("JPEG", "RGB"), path)
+                if path in bird_grid:
+                    self.assertEqual(im.size, (840, 560), path)
+                if path in phone_grid:
+                    self.assertEqual(im.size, (1728, 1440), path)
+                self.assertFalse(im.getexif(), path)
+                im.load()
         for name in ("README.md", "README.zh-CN.md"):
-            self.assertIn(f"]({POSTER})", (ROOT / name).read_text(encoding="utf-8"))
+            text = (ROOT / name).read_text(encoding="utf-8")
+            images = re.findall(r'<img\b[^>]*>', text)
+            self.assertTrue(all(re.search(r'alt="[^"]+"', img) for img in images), name)
+            # Readers that suppress raw HTML must still display the actual birds.
+            visible = re.sub(r'<details\b.*?</details>', '', text, flags=re.S | re.I)
+            shots = re.findall(r'!\[[^]]+\]\((docs/screenshots/[^)]+)\)', visible)
+            self.assertCountEqual(shots, [p for p in photos if p.startswith("docs/screenshots/")], name)
+            bird_section = visible.split('### 1.', 1)[1].split('### 2.', 1)[0]
+            bird_cells = re.findall(r'!\[[^]]+\]\(([^)]+)\)', bird_section)
+            self.assertEqual(bird_cells, bird_grid, name)
+            rows = [line for line in bird_section.splitlines() if "![" in line]
+            self.assertEqual([line.count("![") for line in rows], [1, 2])
+            self.assertEqual(rows[0].split("|")[1].strip(), "")  # Awaiting the user's kingfisher screenshot.
+            self.assertEqual(shots[-2:], phone_grid, name)
+            refs = set(re.findall(r'src="([^"]+)"', text)) | set(re.findall(r'!\[[^]]+\]\(([^)]+)\)', text))
+            self.assertEqual({p for p in refs if p.endswith(".jpg")}, photos, name)
+            self.assertTrue(refs <= set(manage.README_MEDIA), name)
 
     def test_release_docs_match_the_source_version(self):
         version = (ROOT / "VERSION").read_text().strip()
         notes = f"docs/releases/v{version}.md"
-        for name in ("README.md", "README.zh-CN.md", notes):
-            text = (ROOT / name).read_text(encoding="utf-8")
-            for suffix in ("source.zip", "Windows-Launcher.zip"):
-                self.assertIn(f"Grand-Bird-Watch-{version}-{suffix}", text)
-            self.assertIn("SHA256SUMS.txt", text)
-            if name != notes:
-                self.assertIn(f"]({notes})", text)
-                for link in re.findall(r"\]\(([^)]+)\)", text):
-                    if not link.startswith(("#", "https://")):
-                        self.assertTrue((ROOT / link.split("#")[0]).is_file(), link)
+        player_zip = f"Grand-Bird-Watch-{version}-Windows-x64.zip"
+        release = (ROOT / notes).read_text("utf8")
+        self.assertIn(player_zip, release)
+        self.assertIn("SHA256SUMS.txt", release)
+        for name in ("README.md", "README.zh-CN.md"):
+            text = (ROOT / name).read_text("utf8")
+            for word in (player_zip, "Install.bat", "Uninstall.bat", "DONE", "Tequila", "LMB", "VODKA Continued"):
+                self.assertIn(word, text)
+            for obsolete in ("Setup.ps1", "manage.py", "Windows-Launcher.zip", "-source.zip", "BuildOnly", "Install.log"):
+                self.assertNotIn(obsolete, text)
+            for link in re.findall(r'(?:(?:src|href)="|\]\()([^")]+)', text):
+                if link.startswith("#"):
+                    self.assertIn(f'name="{link[1:]}"', text)
+                elif not link.startswith("https://"):
+                    self.assertTrue((ROOT / link.split("#")[0]).is_file(), link)
 
     def test_recordings(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -117,13 +156,13 @@ class Source(unittest.TestCase):
         self.assertEqual(sum(n.endswith("_walk.zcd") for n in current), len(BLACKBIRD_WALKS))
 
     def test_sources(self):
-        for folder in ("src", "tools", "installer"):
+        for folder in ("src", "tools", "installer", "setup"):
             for p in (ROOT / folder).rglob("*.py"):
                 ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
         version = (ROOT / "VERSION").read_text().strip()
         self.assertRegex(version, r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
         for name in ("README.md", "README.zh-CN.md"):
-            self.assertIn(version, (ROOT / name).read_text(encoding="utf-8").splitlines()[0])
+            self.assertIn(version, (ROOT / name).read_text(encoding="utf-8"))
         builder = (ROOT / "src/runtime/build.ps1").read_text(encoding="utf-8")
         self.assertIn("$root/VERSION", builder)
         self.assertIn('$work/version.inc', builder)
@@ -201,17 +240,21 @@ class Source(unittest.TestCase):
                     grid.append_cards(source, stock, bad)
 
     def test_tracked_tree(self):
+        import manage
         if not (ROOT / ".git").exists():
             self.skipTest("Unpacked archive")
-        paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
+        paths = subprocess.check_output(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+                                        cwd=ROOT).decode().split("\0")
         for name in filter(None, paths):
             path = ROOT / name
             self.assertNotIn(Path(name).parts[0], ("build", "dist", ".venv", "output", "kingfisher", "common"))
-            if name in (POSTER, GLYPHS, "assets/audio/nightjar/XC815589.wav", "assets/audio/kingfisher/XC476785.wav", "assets/audio/kingfisher/XC758306.wav") or name in {
+            if name.endswith(".jpg") and name in manage.README_MEDIA:
+                continue
+            if name in (POSTER_SOURCE, GLYPHS, "assets/audio/nightjar/XC815589.wav", "assets/audio/kingfisher/XC476785.wav", "assets/audio/kingfisher/XC758306.wav") or name in {
                     f"assets/audio/blackbird/{take}.wav" for take in BLACKBIRD_SONGS + BLACKBIRD_ALARMS}:
                 continue
             if name != "src/progress/policy.hpp":
-                self.assertIn(path.suffix, ("", ".cpp", ".h", ".py", ".ps1", ".luau", ".txt", ".md", ".yml", ".cmd", ".html"))
+                self.assertIn(path.suffix, ("", ".cpp", ".h", ".py", ".ps1", ".luau", ".txt", ".md", ".yml", ".bat", ".html", ".svg"))
             self.assertNotIn(b"\x00", path.read_bytes())
 
 

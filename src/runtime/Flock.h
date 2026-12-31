@@ -21,6 +21,9 @@ struct Resident {
     NightjarOutfit outfit{};
     WalkSurface route{};
     TakeOrder<std::size(walkTakes)> walks{};
+#ifdef GBW_TEQUILA_NATIVE
+    uint64_t arrived{};
+#endif
     void release() {
         if(motion.dict) {
             motionStatus("Habitat released",kind,motion);
@@ -40,6 +43,9 @@ void rememberBird(Entity e,const SpawnJob& job,U now) {
     const U k=job.kind;
     flock.push_back({e,k,now,job.wild,job.anchored,job.point,job.heading});
     auto& b=flock.back();
+#ifdef GBW_TEQUILA_NATIVE
+    b.arrived=++arrivalSerial;
+#endif
     b.period=nightTime(invoke<U>(N::CLOCK::GET_CLOCK_HOURS));
     b.role=job.role;b.lastMove=b.lastFeed=b.lastVoice=now;
     b.moveAfter=k==1?45000+dice()%55001:k==2?18000+dice()%35001:10500+dice()%12001;
@@ -82,6 +88,8 @@ struct NightSound {
 } song;
 
 bool nightTime(U hour) const {return hour<24 && (hour>=18 || hour<6);}
+// Nightjars leave the roost at dusk but only call from 22:00 until 06:00.
+static bool nightjarCallTime(U hour) {return hour<6 || (hour>=22 && hour<24);}
 void armSong(U now,U delay) {
     song.base=now;song.delay=delay;song.scheduled=true;
 }
@@ -95,7 +103,7 @@ void updateNightSound(U now,bool active) {
     bool keep=active && now-song.since<nightCall.ms && Whistle::audible();
     if(song.test) keep=keep && demo;
     else {
-        keep=keep && nightTime(invoke<U>(N::CLOCK::GET_CLOCK_HOURS));
+        keep=keep && nightjarCallTime(invoke<U>(N::CLOCK::GET_CLOCK_HOURS));
         if(song.source.valid()) {
             keep=keep && std::any_of(flock.begin(),flock.end(),[&](const Resident& b) {
                 return b.e==song.source && b.anchored && b.started && b.motion.dict==nightCall.dict;
@@ -273,12 +281,15 @@ Motion choose(Resident& b,U now,U hour,V player,bool call) {
     return rest;
 }
 void poseResident(Resident& b,U now,U hour,V player,bool& due) {
-    if(!b.anchored || hour>=24) return;
+    if(!b.anchored) return;
+    // A clock jump can leave a call playing or waiting on its animation dictionary.
+    if(b.kind==3 && b.motion.dict==nightCall.dict && !nightjarCallTime(hour)) interrupt(b);
+    if(hour>=24) return;
     if(b.flight.active) {fly(b,now,hour);return;}
     const bool sleep=b.kind==3 && !nightTime(hour);
-    const bool call=b.kind==3 && due && b.motion.dict!=nightCall.dict;
+    const bool call=b.kind==3 && nightjarCallTime(hour) && due && b.motion.dict!=nightCall.dict;
     // Stop the feeding loop at night. A pull or a strike already in progress
-    // can finish. A territorial call ends immediately at sunrise.
+    // can finish.
     if(b.motion.dict && ((b.kind==3 && ((sleep!=(b.motion.dict==daySleep.dict)) || call)) ||
        (b.kind==2 && nightTime(hour) && songIndex(b.motion)!=~0u)))
         interrupt(b);

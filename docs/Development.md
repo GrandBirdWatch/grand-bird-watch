@@ -23,8 +23,8 @@ $names = 'D:\Tools\names.txt'
 ```
 
 Run these commands from the source root. By default, Setup writes the package
-to `dist/Grand-Bird-Watch`. If that directory exists, use a fresh path such as
-`-Output dist/next` and use the same path in the checks below.
+to `build/standard`. If that directory exists, use a fresh path such as
+`-Output build/next` and use the same path in the checks below.
 
 The build and Windows CI both run `python -B tests/regression.py`. To run the
 same tests without game files, install the pinned packages in `requirements.txt`
@@ -133,12 +133,21 @@ clear. The counters cover the whole game process and all its mods.
     Export-Csv -NoTypeInformation -NoClobber .\build\gbw-memory.csv
 ```
 
+## Player package requirements
+
+Apply these release criteria to every supported launcher and executable variant. Record any gaps separately from passing tests.
+
+- Ship one Windows player ZIP with `Install.bat` for fresh installs and upgrades, and `Uninstall.bat` for removal. Use the shared `setup/launcher.py` from `gta6mod/installer/launcher.py`. Always list installed launchers and require an explicit choice and confirmation before opening the log or calling the installer. A `--runner` path is only a discovery hint. Resolve the game folder for the selected launcher and prompt if it is ambiguous. Keep every README focused on first-time players. Put changes in release notes and diagnostics in developer documentation.
+- With the game closed, require no running process, current log or watcher. Verify ownership and back up the previous version before upgrading. With the game running, switch only this mod and confirm activation or deactivation in the same session. Preserve the working version if the switch is unavailable. Never force a restart, reload all plugins or write offline while session state is uncertain.
+- Extract the final ZIP and use its actual buttons in both states. Test fresh install, repeat install, upgrade, removal, repeat removal, reinstall and rollback. Check multiple launchers, a loose game EXE in a parent Downloads folder, protected game paths and junctions, modified files, corrupt packages, session changes and timeouts. Verify backups and confirm that game files, user changes and other mods remain intact.
+- Report disk checks, simulation, live registration, bindings and observed gameplay separately. Mark missing live checks as pending.
+
 ## Integrating with a runner
 
-The package lists relative files and SHA-256 hashes in `Kingfisher-package.json`.
-The installer checks for conflicts, stages files on the runner volume and
-records the selected set in `Kingfisher-local.json`. It requires a filesystem
-with hard links such as NTFS. Keep the receipt. A changed installed file
+The standard build lists relative files and SHA-256 hashes in `Kingfisher-package.json`.
+The installer checks for conflicts and stages files on the runner volume.
+Standard runners use `Kingfisher-local.json`. Tequila uses `.gbw-native-081.json`
+and checks the archive hash and NTFS identities. Keep the receipt. A changed installed file
 blocks removal and updates. Compare it to the original before restoring it.
 
 Run `python -B tools/manage.py check-deps --runner D:\VODKA` to check the runner
@@ -153,10 +162,10 @@ Native LMB 0.9.1 uses `larp.exe` and `larp_runtime.dll` at the runner root.
 The VISE 1.1.0 texture provider checks `VISE_GAME_DIR` then `LARP_GAME_DIR`.
 The offline checker also reads LMB's `larp-game-dir.txt` because the launcher's
 environment may only exist in its child process. No stock-data junction is
-created for LMB. Pass `--game` to detect a conflicting pool. The loader
+created for LMB. Pass `--game` to detect a conflicting pool. For live checks, the loader
 directory, process path, log time and plugin PID must refer to one session.
 
-Run `python dist/Grand-Bird-Watch/manage.py doctor --runner D:\VODKA --game "D:\Games\GTA VI"` to check a
+Run `python build/standard/manage.py doctor --runner D:\VODKA --game "D:\Games\GTA VI"` to check a
 fresh runner. Add `--grid` if you plan to include the Progress tile.
 For a running four-bird installation use `manage.py hot` with the external runner.
 A motion change needs new, disjoint dictionary names. Extend the revision list
@@ -183,8 +192,8 @@ leaves the existing installation intact.
 The runner must be independent of the game folder. VISE registers the fish
 as a separate drawable and map type. The ASI adds one row to each of ten
 live population sets and restores its slots on unload. No ambient population
-file or stock prop is mounted. Keep incompatible legacy installs unchanged
-until a live migration exists.
+file or stock prop is mounted. The player installer migrates recognized legacy layouts offline.
+A live migration still needs a verified handover.
 
 The build saves seven validated inputs under
 `%LOCALAPPDATA%/GrandBirdWatch/tables/1.0.2.1` for this user. Only
@@ -200,7 +209,7 @@ Point `$package` at the new local build. These examples use PowerShell from
 the source root. Use the actual external runner and game paths on your system.
 
 ```powershell
-$package = '.\dist\Grand-Bird-Watch'
+$package = '.\build\standard'
 $runner = 'D:\VODKA'
 $game = 'D:\Games\GTA VI'
 python -B "$package\manage.py" check --runner $runner --game $game
@@ -222,52 +231,94 @@ binding. Once the provider has picked up the update, verify the active session.
 python -B "$package\manage.py" check-hot --runner $runner --game $game
 ```
 
-## Windows installer archives
+## Windows player package
 
-This section documents archive contents for maintainers. Keep the existing
-runner on the hot update path above. The archive launcher can select legacy
-installation and migration modes and is unsuitable for live deployment.
+In the gta6mod workspace, maintain the launcher selection script in
+`installer/launcher.py` at the workspace root. Run `python installer/sync.py`
+there before packaging. A standalone checkout includes the synced module.
 
-Publishers can turn a prepared local build into a self-contained offline ZIP.
-At packaging time, the builder verifies and applies the table deltas using
-its local cache, then bundles the resulting VFS files and their checksums.
-The end user needs VODKA or native LMB with VISE for the game, and can launch the installer
-without a build tool, network connection, or table cache.
-
-Download the [CPython 3.12.10 Windows embeddable package (64-bit)](https://www.python.org/downloads/release/python-31210/)
-to `build/deps/python-3.12.10-embed-amd64.zip`, then run:
-
-```powershell
-$embed = 'build/deps/python-3.12.10-embed-amd64.zip'
-$version = (Get-Content -LiteralPath VERSION -Raw).Trim()
-python -B installer/build.py --python-embed $embed --output "dist/Grand-Bird-Watch-$version-local-setup.zip" --local-package dist/Grand-Bird-Watch
-```
-
-Keep archives outside the game directory.
-
-Use `--launcher-only` to create a separate installer for an existing local build.
-The complete offline ZIP contains game-derived files for private use.
-
-## Publishing
-
-For GitHub Releases, publish the source ZIP. Players build from it with
-`Setup.ps1 -BuildOnly`. The local `dist/Grand-Bird-Watch` contains rebuilt data from the player's game.
-Publish only the tracked source tree. Run the installer tests and review
-`git ls-files` before creating a source release. Exclude generated assets,
-archives, map coordinates, third-party binaries, photos, private recordings and local logs.
-Keep the ten licensed WAV excerpts, their eight XC attribution notes,
-the supplemental glyph atlas and its SIL OFL notice. The GPL
-license applies to project code. See [notices](../THIRD_PARTY.md) for
-separately licensed material.
+The package builder takes a complete standard build, the verified Tequila
+Bird ID 20 component ZIP, the official [CPython 3.12.10 Windows x64 embedded ZIP](https://www.python.org/downloads/release/python-31210/)
+and [vicerpf 0.7.0 for Windows x64](https://github.com/0x000NULL/vicerpf/releases/tag/v0.7.0)
+with its adjacent license and notices. Keep the inputs outside the game and launcher.
+`Setup.ps1 -BuildOnly` prepares the standard component under `build/standard`.
+The default dependencies are `build/deps/GrandBirdWatch-Tequila.zip`,
+`build/deps/python-3.12.10-embed-amd64.zip` and `build/deps/vicerpf/vicerpf.exe`.
+Override them with `-Package`, `-Tequila`, `-PythonEmbed` and `-Vicerpf`, or set
+`package`, `tequila`, `python_embed` and `vicerpf` in the local, ignored
+`build/release-inputs.json`. Relative config paths start at the repository root.
 
 ```powershell
-$version = (Get-Content -LiteralPath VERSION -Raw).Trim()
-$name = "Grand-Bird-Watch-$version"
-$out = "dist/releases/$version"
-New-Item -ItemType Directory -Path $out -ErrorAction Stop | Out-Null
-git archive --format=zip --prefix="$name/" -o "$out/$name-source.zip" HEAD
-python -B installer/build.py --launcher-only --python-embed build/deps/python-3.12.10-embed-amd64.zip --output "$out/$name-Windows-Launcher.zip"
-Get-FileHash -Algorithm SHA256 -LiteralPath "$out/$name-source.zip","$out/$name-Windows-Launcher.zip" |
-    ForEach-Object { $_.Hash.ToLowerInvariant() + '  ' + (Split-Path $_.Path -Leaf) } |
-    Set-Content -Encoding ascii -LiteralPath "$out/SHA256SUMS.txt"
+.\Release.ps1 -Draft
 ```
+
+The working-tree draft goes to `dist/drafts/v<version>-<first 10 source SHA-256 digits>/`.
+Use `.\Release.ps1` from a clean commit for `dist/releases/v<version>/`.
+Both directories contain the Windows player ZIP, source ZIP, `Release-Notes.md`
+and `SHA256SUMS.txt`. The packager verifies prepared component inputs and reads
+both ZIPs back before promotion. Existing conflicting outputs are preserved.
+It does not compile the native components, run the full gameplay checks or publish to GitHub.
+Keep the four inputs with the matching build records. Set `$zip` below to the
+Windows ZIP in the printed directory.
+
+The catalogue maps one set of shared resources to two layouts. The standard
+build targets VODKA, VODKA Continued and native LMB. Tequila uses its own
+controller pinned by `NATIVE_VERSION` in `installer/install.py`, Bird ID 20, and matching integration
+components for the supported VISE 1.2.2 bundle. Verify new integrations
+separately before updating any hash pins.
+
+Setup reads the seven stock tables from the player's original archives in a
+fresh `Work-*` folder inside the extracted player package, applies the packaged deltas and verifies the resulting
+bytes. No player compiler, installed Python, name list or developer cache is
+needed. The package contains prebuilt plugins and bird assets.
+
+The player installer writes `Install.log` and verified upgrade copies under
+`Backups/` in the extracted package. The external runner contains a temporary
+`.gbw-transaction` lock for same-volume staging and preserving NTFS file IDs.
+It is removed after a successful switch or verified recovery. Preserve any
+unresolved transaction and the matching extracted package for diagnostics.
+Installed resources and ownership receipts survive deletion of the package.
+A fresh extraction can uninstall or upgrade the mod.
+
+### Validation
+
+Use a new work directory for each run. The offline harness reads the specified
+stock game and Tequila files as inputs only. It also needs the local standard
+alpha.12 build, the Tequila v19 component ZIP and the developer's table cache
+to recreate old installations. The extracted player entry points run against
+isolated launcher trees with empty user profiles. No game is launched.
+
+```powershell
+python -B tests/regression.py
+python -B tests/player_package.py --zip $zip --game $game --tequila $tequilaRoot --work build/qa-offline
+python -B tests/player_live.py --package "build/qa-offline/player files" --work build/qa-live
+```
+
+Record the ZIP hash, variants, original and installed manifests, backups,
+unexpected changes and failures. Preserve any interrupted transaction and
+backup until ownership and recovery are confirmed. The live harness uses
+synthetic processes and provider logs. Record actual session registration,
+switches, texture reads, rendering, input and sound separately.
+
+### Live limits
+
+For compatible standard code changes the player installer checks the running
+VISE session, active watchers, old and new module generations, script replies,
+controller version and resource registrations. A timeout leaves a diagnostic
+and requires rechecking live ownership even if disk rollback succeeded.
+
+The current VISE interfaces cannot confirm a complete live handover of mounted
+shared tables and the texture pool during a first installation or removal.
+The Tequila v19 to v20 journal and phone tile also need a live handover.
+Setup stops before changing these files in a running session. Do not force an
+offline write or reload unrelated plugins. Offline upgrades preserve older
+journals, existing guide choices and a verified backup.
+
+### Distribution review
+
+Keep private builds, generated game content, reference media, credentials and
+logs out of the source repository. Review [third-party notices](../THIRD_PARTY.md)
+before distributing an archive. Confirm permission for GBW to distribute the
+adapted setup UI and game-derived assets. Retain the recording credits and the
+font, Python and archive reader licenses. Publish a verified player ZIP with
+`SHA256SUMS.txt` only after release review. Source snapshots are for developers.

@@ -98,6 +98,16 @@ class Installer(unittest.TestCase):
         self.assertEqual((game / k.STORE).read_bytes(), b"keep")
         self.assertFalse((stale / k.PLUGIN).exists())
 
+    def test_lmb_alternate_hint_and_first_install_before_launcher_configuration(self):
+        game = self.native_lmb()
+        hint = self.runner / "game-dir.txt"
+        (self.runner / "larp-game-dir.txt").rename(hint)
+        self.assertEqual(k.lmb_game_root(self.runner), game)
+        hint.unlink()
+        self.assertIsNone(k.pool_location(self.runner, game))
+        with self.assertRaisesRegex(ValueError, "Missing native LMB"):
+            k.pool_location(self.runner)
+
     def test_lmb_ambiguity_and_conflicting_pool_fail_before_publish(self):
         game = self.native_lmb()
         other = self.runner.parent / "foreign"
@@ -282,63 +292,51 @@ class Installer(unittest.TestCase):
             self.call("install")
         self.assertFalse((self.runner / k.RECEIPT).exists())
 
-    def test_public_launcher_has_notices_and_no_local_game_data(self):
+    def test_player_archive_shared_entries_and_notices(self):
         from installer import build as archive
-
         folder = self.runner.parent
         embedded = folder / "python-embed.zip"
         with ZipFile(embedded, "w") as runtime:
             runtime.writestr("python.exe", b"fixture runtime")
-        output = folder / "Windows-Launcher.zip"
-        with patch.object(archive, "PYTHON_SHA256", k.digest(embedded)):
-            archive.assemble(output, embedded)
+        reader = folder / "vicerpf.exe"
+        reader.write_bytes(b"fixture")
+        output = folder / "Windows-x64.zip"
+        fake = ({"resources/deltas/grid.json": b"delta"}, {"standard": {}, "native": {}})
+        with patch.object(archive, "PYTHON_SHA256", k.digest(embedded)), \
+             patch.object(archive, "READER", {reader.name: k.digest(reader)}), \
+             patch.object(archive, "payload", return_value=fake):
+            archive.assemble(output, embedded, self.pkg, folder / "native.zip", reader)
         with ZipFile(output) as launcher:
-            self.assertFalse(any(n.startswith(("package/", "mods/", "plugins/", "scripts/"))
-                                 for n in launcher.namelist()))
+            names = set(launcher.namelist())
+            self.assertEqual({n for n in names if n.endswith((".cmd", ".bat"))}, {"Install.bat", "Uninstall.bat"})
+            self.assertIn("setup/python/python.exe", names)
+            self.assertIn("setup/easy.py", names)
+            self.assertEqual(launcher.read("setup/launcher.py"), (archive.ROOT / "setup/launcher.py").read_bytes())
+            self.assertNotIn(b"@catalog@", launcher.read("setup/install.py"))
+            self.assertFalse(any(n.endswith((".zmt", ".rpf", ".ttpf")) for n in names))
             credits = {p.with_name(p.stem.split("-")[0] + ".md").relative_to(archive.ROOT).as_posix()
                        for p in (archive.ROOT / "assets/audio").glob("*/XC*.wav")}
-            for name in credits | {"VERSION", "LICENSE", "THIRD_PARTY.md", "src/progress/LICENSE-VISE.txt",
-                                   "assets/fonts/GBW-Glyphs-OFL.txt", "assets/fonts/FontSources.md"}:
+            for name in credits | set(k.NOTICES) | {"README.md", "README.zh-CN.md", "VERSION"}:
                 self.assertEqual(launcher.read(name), (archive.ROOT / name).read_bytes())
-            names = set(launcher.namelist())
-            self.assertTrue({"README.md", "README.zh-CN.md", "docs/FieldTest.zh-CN.md"} <= names)
             for name in names:
                 if name.endswith(".md"):
-                    for link in re.findall(r"\]\(([^)]+)\)", launcher.read(name).decode("utf-8")):
+                    for link in re.findall(r'(?:(?:src|href)="|\]\()([^")]+)', launcher.read(name).decode("utf-8")):
                         if not link.startswith(("#", "https://", "http://")):
                             target = posixpath.join(posixpath.dirname(name), link.split("#")[0])
                             self.assertIn(posixpath.normpath(target), names, name)
 
-    def test_offline_zip_installs_without_table_cache(self):
+    def test_player_payload_uses_local_tables_and_rejects_damaged_input(self):
         from installer import build as archive
-
-        embedded = self.runner.parent / "python-embed.zip"
-        with ZipFile(embedded, "w") as runtime:
-            runtime.writestr("python.exe", b"fixture runtime")
-        (self.pkg / "VERSION").write_bytes((archive.ROOT / "VERSION").read_bytes())
-        output = self.runner.parent / "Grand Bird Watch offline.zip"
-        with patch.object(archive, "PYTHON_SHA256", k.digest(embedded)):
-            archive.assemble(output, embedded, self.pkg)
-        extracted = self.runner.parent / "extracted"
-        with ZipFile(output) as installer:
-            self.assertIn("Install Grand Bird Watch.cmd", installer.namelist())
-            self.assertTrue(set(k.NOTICES) <= set(installer.namelist()))
-            self.assertNotIn(f"package/{k.MANIFEST}", installer.namelist())
-            installer.extractall(extracted)
-        for base in self.cache.iterdir():
-            base.unlink()
-        package = extracted / "package"
-        k.manage("install", self.runner, package, grid=True)
-        self.call("check")
-        for name in k.table_delta.BASES:
-            self.assertEqual((self.runner / name).read_bytes(), b"fixture" + name.encode())
-        self.assertEqual((self.runner / k.STORE).read_bytes(), b"keep")
-        k.manage("update", self.runner, package)
-        self.call("remove")
-        (package / k.GRID[0]).write_bytes(b"damaged")
-        with self.assertRaisesRegex(ValueError, "Missing or modified file"):
-            k.manage("install", self.runner, package, grid=True)
-        self.assertFalse((self.runner / k.RECEIPT).exists())
+        version = (archive.ROOT / "VERSION").read_text().strip()
+        (self.pkg / "VERSION").write_text(version)
+        with patch.object(k, "verify_scripts"):
+            broken = self.runner.parent / "wrong.zip"
+            broken.write_bytes(b"unknown")
+            with self.assertRaisesRegex(ValueError, "Tequila"):
+                archive.payload(self.pkg, broken, version)
+            (self.pkg / k.packed_path(k.GRID[0])).write_bytes(b"damaged")
+            with self.assertRaisesRegex(ValueError, "Missing or modified file"):
+                archive.payload(self.pkg, broken, version)
 
     def test_legacy_migration(self):
         old = k.LEGACY[1]
@@ -1021,6 +1019,8 @@ class Installer(unittest.TestCase):
 
     def test_no_game_writes(self):
         (self.runner.parent / "game_scarlett_master.exe").touch()
+        self.assertEqual(k.outside_game(self.runner), self.runner)
+        (self.runner.parent / "packs.rpf").touch()
         with self.assertRaisesRegex(ValueError, "read-only"):
             self.call("install")
         self.assertFalse((self.runner / k.PLUGIN).exists())

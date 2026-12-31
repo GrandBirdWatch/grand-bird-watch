@@ -31,19 +31,26 @@ template<Command command> static void VISE_CALL request(void*) {
     } else if constexpr(command==ClearBirds) {
         if(!(current.load()&(Birds|tests))) return;
     }
+#ifdef GBW_TEQUILA_NATIVE
+    static_assert((command&menuCommands)==command);
+    queueCommand(command);
+#else
     if constexpr(command==Spawn) spawnClicks.fetch_add(1);
     else if constexpr(command==SpawnPerched) {
         if(previewMenu::hold.load()) queueCommand(SiteSpawn);
         else perchClicks.fetch_add(1);
     } else queueCommand(command);
+#endif
 }
 
+#ifndef GBW_TEQUILA_NATIVE
 constexpr const char* rates[]={"0.5x","1x","1.5x","2x","3x","4x","5x","6x","7x"};
 static_assert(std::size(rates)==std::size(Habitat::rates));
 static void VISE_CALL rateChanged(void*,int32_t index) {
     if(U(index)<std::size(rates)) Habitat::rateIndex.store(U(index));
 }
 static void VISE_CALL autoScanChanged(void*,int32_t enabled) {Habitat::autoScan.store(enabled!=0);}
+#endif
 // Native actions grouped by bird. The shared action list lives on a separate
 // page, so changing a page never has to stop a playing animation.
 struct Action {U kind; const char* label; const char* hint; vise_menu_action_fn callback;};
@@ -63,9 +70,14 @@ constexpr Action actions[]{
 };
 static void VISE_CALL selectSpecies(void*,int32_t index) {
     if(U(index)>=speciesCount || selectedSpecies.exchange(U(index))==U(index)) return;
+#ifdef GBW_TEQUILA_NATIVE
+    commands.fetch_and(~U(findActions|testActions|StopTest));
+#else
     spawnClicks.store(0);perchClicks.store(0);
     commands.fetch_and(~U(Locate|testActions|SiteSpawn|ViewSpawn|FindSpecies|StopTest));
+#endif
 }
+#ifndef GBW_TEQUILA_NATIVE
 static void VISE_CALL viewSpawn(void*) {
     if(previewMenu::hold.load()) queueCommand(ViewSpawn);
     else if(selectedSpecies.load()) commands.fetch_or(ViewSpawn);
@@ -78,10 +90,13 @@ constexpr Action spawnActions[]{
     {1,"在附近栖息地生成","在 120 米内选择符合当前习性的栖息地。",request<SiteSpawn>},
     {1,"查找一次（120 米）","只查找一次，最多标记一只 60 秒。丢失后不再搜索。",request<FindSpecies>},
 };
+#endif
 constexpr Action tools[]{
     {0,"试听翠鸟飞行叫声","只播放湖面飞行时的叫声录音，不生成鸟。",request<PreviewCall>},
     {0,"试听翠鸟枝头鸣声","只播放枝头鸣唱录音，不生成鸟。",request<PreviewSing>},
+#ifndef GBW_TEQUILA_NATIVE
     {0,"切换十倍大小","切换新翠鸟和鱼的大小，已有个体不变。",request<ToggleScale>},
+#endif
     {0,"写入调试日志","把鸟鸣、动画和捕食统计写入 vise.log。",request<Report>},
 };
 enum Row {Refresh,Natural,Result,Perches,Herons,Location,State,Spawns,Prey,Activity,Feeding,Label,Logs,Scale,Count};
@@ -225,11 +240,21 @@ struct Panel {
         for(U i=0;i<speciesCount;++i) names[i]=loc::species[i][l];
         if(!list(Birds|sections|Map,loc::selectSpecies[l],l==12?"鸟类调试和栖息地地图共用所选鸟种。":loc::selectSpecies[l],
                  names,selectedSpecies.load(),selectSpecies) ||
+#ifdef GBW_TEQUILA_NATIVE
+           !action(Birds,loc::pages[2][l],loc::linkHint(2,l),navigate<Birds,Field>) ||
+#else
            !action(Birds,loc::pages[2][l],l==12?"单次查找、定位与野生鸟。":stdtext::find[l],navigate<Birds,Field>) ||
            !action(Birds,loc::spawnTest[l],l==12?"选择生成方式，在眼前或栖息地生成测试鸟。":stdtext::spawnMode[l],navigate<Birds,SpawnTest>) ||
+#endif
            !action(Birds,loc::pages[3][l],l==12?"查看所选鸟种的专属动作和鸣声。":loc::linkHint(3,l),navigate<Birds,Behaviour>) ||
            !action(Birds,loc::pages[4][l],l==12?"按类别和编号预览通用动作。":loc::linkHint(4,l),navigate<Birds,Preview>) ||
            !action(Birds,loc::speciesState[l],l==12?"查看图鉴、羽色与鸟种状态。":loc::linkHint(6,l),navigate<Birds,Details>)) return fail();
+#ifdef GBW_TEQUILA_NATIVE
+        // The native controller offers both searches for every species.
+        if(!action(Field,loc::label(42)[l],loc::hint(42,l),request<FindLatest>) ||
+           !action(Field,loc::label(43)[l],loc::hint(43,l),request<Locate>) ||
+           !report(Field,loc::label(44)[l],nearbyRow) || !info(Field,Location)) return fail();
+#else
         // Both variants occupy a single visible slot with their original
         // controller callbacks. The 120 metre locator is independent of ID.
         for(U i:{1u,3u}) {
@@ -244,9 +269,15 @@ struct Panel {
                    Habitat::autoScan.load(),autoScanChanged,1) ||
            !action(Field,stdtext::refresh[l],l==12?"刷新 120 米内的野生鸟。":"120 m",request<RespawnNearby>,1) ||
            !info(Field,Refresh,1)) return fail();
+#endif
         const char* views[std::size(loc::views)]{};
         for(U i=0;i<std::size(views);++i) views[i]=loc::views[i][l];
         static_assert(std::size(views)==std::size(previewMenu::angles));
+#ifdef GBW_TEQUILA_NATIVE
+        const char* modes[]={loc::modes[0][l],loc::modes[1][l]};
+        if(!list(Preview,loc::label(41)[l],loc::hint(41,l),modes,previewMenu::hold.load(),previewMenu::setMode) ||
+           !list(Preview,loc::label(40)[l],loc::pages[4][l],views,previewMenu::angle.load(),previewMenu::orient,15,Orient)) return fail();
+#else
         const char* modes[]={stdtext::natural[l],loc::modes[1][l]};
         if(!list(SpawnTest,stdtext::spawnMode[l],l==12?"自然活动或固定原地。切换方式会结束当前预览。":loc::hints[3][l],
                  modes,previewMenu::hold.load(),previewMenu::setMode) ||
@@ -259,6 +290,7 @@ struct Panel {
         }
         if(!info(SpawnTest,Scale,1) ||
            !action(SpawnTest,stdtext::scale[l],l==12?tools[2].hint:stdtext::size[l],tools[2].callback,1)) return fail();
+#endif
         for(U i=0;i<std::size(actions);++i) {
             const auto& a=actions[i];
             const U n=i<3?i+2:i+7;
@@ -269,11 +301,21 @@ struct Panel {
             const auto& a=tools[i];
             if(!action(Behaviour,loc::actions[i+6][l],l==12?a.hint:loc::hints[1][l],a.callback,1)) return fail();
         }
+#ifdef GBW_TEQUILA_NATIVE
+        if(!action(Behaviour|Preview,loc::label(38)[l],loc::hint(38,l),request<ClearBirds>) ||
+           !report(Behaviour|Preview,loc::label(39)[l],result) || !info(Behaviour|Field,Result)) return fail();
+#else
         if(!action(Birds|tests,loc::label(38)[l],l==12?"清理测试鸟、道具和待生成任务，保留野生鸟。":loc::hints[0][l],request<ClearBirds>) ||
            !report(tests,loc::label(39)[l],result) || !info(tests|Field,Result)) return fail();
+#endif
         const char* zooms[std::size(loc::zooms)]{};
         for(U i=0;i<std::size(zooms);++i) zooms[i]=loc::zooms[i][l];
-        if(!toggle(Map,stdtext::points[l],l==12?"按距离分批显示，每批最多 24 个标记。":loc::hints[5][l],
+#ifdef GBW_TEQUILA_NATIVE
+        const char* points=loc::label(49)[l];
+#else
+        const char* points=stdtext::points[l];
+#endif
+        if(!toggle(Map,points,l==12?"按距离分批显示，每批最多 24 个标记。":loc::hints[5][l],
                    shore::mapMode.load(),shore::mapChanged) ||
            !list(Map,loc::label(50)[l],l==12?"以导航点为中心，没有导航点时以玩家为中心。":loc::hints[6][l],
                  zooms,shore::mapView.load(),shore::zoomChanged,15,MapOn) ||
@@ -282,13 +324,22 @@ struct Panel {
            !info(Map,Perches,15,MapOn) ||
            !action(Map,loc::label(51)[l],l==12?"显示接下来的 24 个生成点。":loc::hints[5][l],shore::next,15,MapOn)) return fail();
         if(!report(Details,loc::label(45)[l],colors) || !info(Details,Label) ||
-           !report(Details,loc::label(54)[l],habitat,14) ||
-           !info(Details,Herons,1) || !info(Details,State,1) || !info(Details,Spawns,1) ||
+           !report(Details,loc::label(54)[l],habitat,14)) return fail();
+#ifdef GBW_TEQUILA_NATIVE
+        if(!action(Service,loc::label(55)[l],"vise.log",request<Report>) ||
+#else
+        if(!info(Details,Herons,1) || !info(Details,State,1) || !info(Details,Spawns,1) ||
            !info(Details,Prey,1) || !info(Details,Activity,1) || !info(Details,Feeding,1)) return fail();
         if(!action(Service,stdtext::log[l],l==12?tools[3].hint:"vise.log",tools[3].callback) ||
            !info(Service,Logs) ||
+#endif
            !action(Service,loc::label(56)[l],l==12?"仅热切换 Grand Bird Watch。":"Grand Bird Watch",request<ReloadBirds>) ||
            !visibility()) return fail();
+#ifdef GBW_TEQUILA_NATIVE
+        status("Animation controls ready: direct menu, 4 species, 17 groups and 3 fishing stages");
+        status("Bird finder ready: latest and nearest, 500 m, one shot");
+        status("native menu ready: 4 sections, 500 m finder, phone tab 9");
+#endif
         status("VISE debug menu ready");
         return true;
     }
@@ -296,9 +347,11 @@ struct Panel {
         if(!visibility()) return false;
         const U l=language,k=selectedSpecies.load();
         if(k>=speciesCount) return false;
+#ifndef GBW_TEQUILA_NATIVE
         char logs[16];
         std::snprintf(logs,sizeof logs,"%u",c.reports);
         if(previous.section==Service) return setInfo(rows[Logs],logs);
+#endif
         const auto& p=c.preview;
         const char* progress=loc::states[p.state][l];
         const std::string_view source=p.info;
@@ -348,6 +401,28 @@ struct Panel {
             std::snprintf(location,sizeof location,"%s / %s%s",stdtext::direction(pos.substr(0,a))[l],
                           stdtext::direction(pos.substr(a+3,b-a-3))[l],pos.data()+b);
         else std::snprintf(location,sizeof location,"%s",stdtext::direction(pos)[l]);
+#ifdef GBW_TEQUILA_NATIVE
+        char counts[112];
+        const auto search=c.census[k];
+        const char* summary=*search?search:loc::none[l];
+        if(l!=12 && *search) {
+            unsigned count{}; float distance{};
+            int fields=std::sscanf(search,"%*s · %u 只 · %f 米",&count,&distance);
+            const auto mode=(std::string_view(search).starts_with("最新")?loc::newest:loc::nearest)[l];
+            if(fields==2) std::snprintf(counts,sizeof counts,"%s · %u · %.1f m",mode,count,double(distance));
+            else std::snprintf(counts,sizeof counts,"%s · %u",mode,count);
+            summary=fields>0?counts:loc::none[l];
+        }
+        const std::string_view message=c.feedback;
+        if(message=="已标记最新发现的野鸟" || message=="已标记最近的野鸟") feedback=loc::marked[l];
+        else if(message=="500 米内未找到该种野鸟") feedback=loc::miss[l];
+        else if(message=="已生成测试鸟") feedback=stdtext::done[l];
+        else if(message=="等待原生羽色服务" || message=="等待 12 张羽色贴图" || message=="等待四种鸟的模型注册")
+            feedback=loc::wait[l];
+        return setInfo(rows[Perches],map) && (!k || setInfo(habitat,loc::periods[k-1][l])) &&
+               setInfo(nearbyRow,summary) && setInfo(rows[Label],guide) &&
+               setInfo(rows[Location],location) && setInfo(rows[Result],feedback);
+#else
         if(k) {
             unsigned wild{},test{},pending{};
             char counts[128];
@@ -410,6 +485,7 @@ struct Panel {
         for(unsigned i=0;i<Count;++i)
             if(!setInfo(rows[i],values[i])) return false;
         return true;
+#endif
     }
 
 };
@@ -441,7 +517,11 @@ static void poll(const Controller& c,bool command) {
     if(m.api && (!panel.owner || !m.api->is_menu_open())) {
         bool changed=false;
         if(!panel.owner || wall>=nextFontCheck) {
+#ifdef GBW_TEQUILA_NATIVE
+            changed=gbwglyph::refresh();
+#else
             changed=gbwglyph::refresh(true);
+#endif
             nextFontCheck=wall+1000;
         }
         if(panel.owner && (changed || panel.language!=gbwglyph::language(gbwstd::current.load()))) panel.detach(m.api);
@@ -459,8 +539,15 @@ static void shutdown() {
     signalPhone(false);
     panel.detach(m.api);
     commands.store(0);
+#ifdef GBW_TEQUILA_NATIVE
+    previewMenu::angle.store(0);
+    previewMenu::group.store(0);
+    previewMenu::selection.store(0);
+    for(auto& v:previewMenu::variant) v.store(0);
+#else
     spawnClicks.store(0);
     perchClicks.store(0);
+#endif
     previewMenu::hold.store(false);
     shore::mapMode.store(0);shore::mapView.store(0);shore::nextPage.store(0);
     shore::elevated.store(false);shore::Map::hide();

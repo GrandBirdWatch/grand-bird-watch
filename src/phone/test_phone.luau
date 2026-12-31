@@ -1,4 +1,11 @@
 -- Offline VISE native fixtures. The UI kit and the phone script are unmodified.
+-- Record violations outside the script VM. A protected native call or unload
+-- callback can swallow an exception, but it cannot clear this observation.
+local forbiddenFocus = {
+    ["0XD770CEF9B796C4AF"]=true, ["GRAPHICS::_SET_HIGHLIGHT_FOR_ENTITY"]=true,
+    ["0X82569A0F4E9DDC34"]=true, ["PLAYER::IS_SPECIAL_ABILITY_ACTIVE"]=true,
+}
+local focusViolation
 local function cycle(chinese, legacy, store)
     local hand, frame, made, drops, tile, launch, front = 2, 0, 0, 0, nil, false, true
     local generation, owner, ringing, current, peak = 1, 0, false, 0, 0
@@ -253,6 +260,10 @@ local function cycle(chinese, legacy, store)
         return data
     end
     function v.native.call(k, sig, a, b, c)
+        if forbiddenFocus[string.upper(k)] then
+            focusViolation = "Bird ID touched native Focus: " .. k
+            return
+        end
         if nearHud then unexpected = "native called during HUD" end
         if (k == "0xF863094301664992" or k == "0xA29B3EAACAEDDFDA") and gameplay[b] then
             unexpected = "touched gameplay context or interaction"
@@ -500,6 +511,7 @@ local function cycle(chinese, legacy, store)
                     assert(not next(prompts) and not next(keys), "native prompts outlived the app")
                 end
             end
+            assert(not focusViolation, focusViolation)
             assert(not unexpected, unexpected)
             assert(current == 0, "render target leak")
             peak = math.max(peak, draw.count())
@@ -581,11 +593,11 @@ local function cycle(chinese, legacy, store)
         if owner==tile then has("秒前","s ago") end
     end
     if store then
-        -- Run the full UI, map library and ability calls together, with
+        -- Run the full UI and map library together, with
         -- independent script instances sharing only the saved positions.
         local rawCall, baseRequire = v.native.call, library(v,input)
         local loaded, cleanup = {}, {}
-        local point, marker, caption, writes, highlighted, slot = nil,90,nil,0,nil,-1
+        local point, marker, caption, writes = nil,90,nil,0
         local function load(n)
             if not mapLibraries[n] then return baseRequire(n) end
             if loaded[n]==nil then loaded[n]=mapLibraries[n](v,load) end
@@ -643,13 +655,6 @@ local function cycle(chinese, legacy, store)
             elseif k=="MAP::_BLIP_SET_TEXT_BY_HASH" then assert(a==marker and b==8)
             elseif k=="MAP::_BLIP_OVERRIDE_COLOUR" then assert(a==marker and b and c==8) return true
             elseif string.sub(k,1,5)=="MAP::" then unexpected="changed a shared map feature: "..k
-            elseif k=="0x82569A0F4E9DDC34" then
-                assert(a==1 and sig=="h,i32->b" and (b==0 or b==1))
-                return b==slot
-            elseif k=="0xD770CEF9B796C4AF" then
-                if sig~="h,b,v3->" or c~=0.05 or d~=0.88 or e~=1 or not entities[a]
-                    or (b and highlighted) or (not b and highlighted~=a) then unexpected="highlight mismatch" end
-                highlighted=if b then a else nil
             else return rawCall(k,sig,a,b,c) end
         end
         local function checkPoint(x,y)
@@ -761,9 +766,45 @@ local function cycle(chinese, legacy, store)
             assert(not next(keys) and not next(prompts) and not point)
             print("PASS native language, 13 locales, six distinct tracking prompts each, stock HUD keys, late text, tile, pin and live lock")
             return
+        elseif store.distant then
+            -- Two distant nightjar recordings 182 m apart, both without
+            -- an entity. A new site must not move an existing fixed pin.
+            tick(6)
+            gbwTest={j=300,jx=144}
+            tick(10)
+            local first=recorded(1)
+            assert(first.id==64 and not first.handle)
+            tick(1,"extra") tick(4)
+            local pinned=marker
+            checkPoint(144,-500)
+            tick(1,"back") tick(4)
+            front,gbwTest=false,{}
+            handsOff(110,nil,"let the first recording leave the pre-roll")
+            px,voiceTick,gbwTest=134,voiceTick+15000,{j=300,jx=326}
+            handsOff(10,nil,"another nightjar site while approaching the pin")
+            assert(v.observedLock()==first and first.wx==144 and marker==pinned and not attached,
+                "unrelated distant call moved the selected pin")
+            checkPoint(144,-500)
+            front,launch=true,true
+            tick(9)
+            local selected,list=recorded(2)
+            assert(selected==first and list[1].wx==326 and not list[1].handle)
+            checkPoint(144,-500)
+            nativeHints(2,false,"unpin")
+            tick(1,"up") tick(3)
+            nativeHints(2,false,"switchPin")
+            tick(1,"extra") tick(4)
+            checkPoint(326,-500)
+            local second=v.observedLock()
+            assert(second==list[1])
+            voiceTick,gbwTest.jx=voiceTick+6000,144
+            tick(8)
+            assert(recorded(2)==second and first.index==1 and v.observedLock()==second)
+            checkPoint(326,-500)
+            print("PASS distant nightjar pins survive another site, pre-roll expiry, reopen and explicit switching")
         elseif store.fixed then
             tick(6)
-            entities[a].x,slot=20,1
+            entities[a].x=20
             entities[a].flag,entities[b].flag="call","call"
             tick(15)
             entities[a].flag,entities[b].flag=nil,nil
@@ -775,22 +816,24 @@ local function cycle(chinese, legacy, store)
             tick(1,"down") tick(3)
             tick(1,"up") tick(3)
             checkPoint(144,-500)
-            assert(highlighted==a and not v.observedLock())
+            assert(blipStyle==preview and not attached and not v.observedLock())
             tick(1,"back") tick(4)
-            assert(not point and not caption and not highlighted and not attached and owner==0,
+            assert(not point and not caption and not attached and owner==0,
                 "preview survived return to desktop")
             launch=true
             tick(8)
-            assert(point and highlighted==a)
+            checkPoint(144,-500)
+            assert(blipStyle==preview and not attached)
             missing=true
             tick(1)
-            assert(not point and not highlighted)
+            assert(not point and not caption and not attached)
             missing=false
             tick(8)
-            assert(point and highlighted==a)
+            checkPoint(144,-500)
+            assert(blipStyle==preview and not attached)
             ringing=true
             tick(1)
-            assert(not point and not caption and not highlighted and owner==0)
+            assert(not point and not caption and not attached and owner==0)
             ringing,launch=false,true
             tick(9)
             nativeHints(2,false,"pin")
@@ -804,7 +847,7 @@ local function cycle(chinese, legacy, store)
             tick(1,{padEdge=action.extra}) tick(4)
             nativeHints(2,true,"unpin")
             checkPoint(124,-440)
-            assert(v.observedLock()==second and not attached and blipStyle==style and not highlighted)
+            assert(v.observedLock()==second and not attached and blipStyle==style)
             tick(1,"back") tick(3)
             tick(1,"back") tick(5)
             front=false
@@ -815,7 +858,7 @@ local function cycle(chinese, legacy, store)
             assert(v.observedLock()==second and not attached)
             py=-740.001
             handsOff(6,nil,"past fixed 300 m")
-            assert(not point and not caption and not highlighted and not v.observedLock())
+            assert(not point and not caption and not attached and not v.observedLock())
             py=-500
             front,launch=true,true
             tick(9)
@@ -835,7 +878,7 @@ local function cycle(chinese, legacy, store)
             assert(v.observedLock()==first and not attached)
             voiceTick+=1
             tick(5)
-            assert(not point and not caption and not highlighted and not v.observedLock())
+            assert(not point and not caption and not attached and not v.observedLock())
             nativeHints(2,false,"track")
             tick(1,"extra") tick(5)
             assert(attached==a)
@@ -970,7 +1013,7 @@ local function cycle(chinese, legacy, store)
             front,launch=true,true
             tick(9)
             nativeHints(1,false,"pin")
-            assert(not point and not caption and not highlighted,"disabling candidate tracking restored an old preview")
+            assert(not point and not caption and not attached,"disabling candidate tracking restored an old preview")
             tick(1,"down") tick(4)
             checkPoint(124,-478)
             assert(not attached and recorded(1).calls==1 and writes==1)
@@ -1024,7 +1067,7 @@ local function cycle(chinese, legacy, store)
             checkPoint(165,-500)
             assert(not attached and string.find(caption,if chinese then "最后鸣叫" else "Last call",1,true))
             tick(1,"extra") tick(4)
-            assert(not v.observedLock() and not point and not highlighted and not caption)
+            assert(not v.observedLock() and not point and not attached and not caption)
             nativeHints(2,false,"track")
             has("可追踪","Ready to track")
             -- Entering detail and holding the opener never starts a lock.
@@ -1046,7 +1089,7 @@ local function cycle(chinese, legacy, store)
             tick(4)
             nativeHints(2,true,"track")
             local function noGuidance()
-                assert(not point and not attached and not caption and not highlighted and not v.observedLock()
+                assert(not point and not attached and not caption and not v.observedLock()
                     and marker==stoppedMarker,"Stop recreated the last call or left a live marker")
             end
             assert(delayRemoval==false)
@@ -1105,7 +1148,7 @@ local function cycle(chinese, legacy, store)
             nativeHints(2,true,"stop")
             tick(1,"back") tick(3)
             nativeHints(2,false,"stop")
-            assert(v.observedLock()==second and not highlighted)
+            assert(v.observedLock()==second and attached==b and blipStyle==style)
             checkPoint(124,-440)
             -- The lock survives menu changes, calls, leaving the search
             -- radius and walking over the original position with the phone away.
@@ -1116,18 +1159,19 @@ local function cycle(chinese, legacy, store)
             handsOff(320,"extra","tracking on foot outside search radius")
             checkPoint(124,-274)
             assert(second.wy==-440 and v.observedLock()==second)
-            py,slot=-274,1
+            py=-274
             handsOff(47,"extra","at the actively tracked position")
             checkPoint(124,-274)
-            assert(highlighted==b)
+            assert(attached==b and blipStyle==style)
             ringing=true
             handsOff(8,"extra","incoming call while tracking")
-            assert(not highlighted and v.observedLock()==second)
+            checkPoint(124,-274)
+            assert(attached==b and v.observedLock()==second)
             ringing=false
             entities[b].y=245
             handsOff(8,"extra","resume lock after call")
             checkPoint(124,-255)
-            assert(highlighted==b and attached==b)
+            assert(blipStyle==style and attached==b)
             front,launch=true,true
             tick(7,"extra")
             assert(v.observedLock()==second and recorded(2)==second)
@@ -1145,7 +1189,7 @@ local function cycle(chinese, legacy, store)
             front=false
             entities[b].flag="dead"
             handsOff(12,"extra","target death")
-            assert(not highlighted and not point and not v.observedLock())
+            assert(not attached and not point and not caption and not v.observedLock())
             assert(#v.observedHistory()==2 and writes==saves)
             front,launch=true,true
             tick(10)
@@ -1161,7 +1205,7 @@ local function cycle(chinese, legacy, store)
             checkPoint(165,-500)
             nativeHints(2,false,"pin")
             assert(not attached and first.wx==165 and second.wy==-440)
-            print("PASS native triangle in both views, two calls, hold, switch, stop, deferred removal, reopen, resume, 32s outside radius, arrival, Focus, death and reuse",chinese,legacy)
+            print("PASS native triangle in both views, two calls, hold, switch, stop, deferred removal, reopen, resume, 32s outside radius, arrival, death and reuse",chinese,legacy)
         elseif store.clear then
             local guard=false
             function p.select_watch(hash,on)
@@ -1221,7 +1265,7 @@ local function cycle(chinese, legacy, store)
             tick(1,{padEdge=action.accept}) tick(20)
             nativeHints(0)
             recorded(0)
-            assert(writes==w+1 and not store.gbw_calls_v1 and not point and not highlighted and not v.observedLock())
+            assert(writes==w+1 and not store.gbw_calls_v1 and not point and not attached and not v.observedLock())
             tick(1,"back")
             assert(not guard,"desktop still blocked on return")
             tick(4)
@@ -1237,13 +1281,13 @@ local function cycle(chinese, legacy, store)
             tick(10)
             assert(recorded(1).calls==1 and not v.observedLock())
             nativeHints(1,false,"pin")
-            assert(not point and not caption and not highlighted,"new call undid Clear")
+            assert(not point and not caption and not attached,"new call undid Clear")
             tick(1,"down") tick(4)
             checkPoint(164,-500)
             assert(not attached and not v.observedLock())
             ringing=true
             tick(1)
-            assert(not guard and owner==0 and not point and not caption and not highlighted)
+            assert(not guard and owner==0 and not point and not caption and not attached)
             print("PASS owned phone masks 24 mappings, catches queued home launches, releases on Back and call")
             print("PASS native clear, held opener, cancel, stop tracking, reopen during same call, fresh onset",chinese,legacy)
         elseif store.scroll then
@@ -1289,7 +1333,7 @@ local function cycle(chinese, legacy, store)
             assert(attached==b)
             tick(1,"extra") tick(5)
             local afterStop=marker
-            assert(not point and not attached and not highlighted and not v.observedLock())
+            assert(not point and not attached and not caption and not v.observedLock())
             -- Replay a burst like the live log. Off-screen arrivals may
             -- move the selection but must never put a blip back on the map.
             for n=1,4 do
@@ -1300,7 +1344,7 @@ local function cycle(chinese, legacy, store)
             end
             tick(24)
             assert(recorded(26).handle~=b,"the burst did not trigger automatic scrolling")
-            assert(not point and not caption and not highlighted and marker==afterStop,"new calls restored a stopped marker")
+            assert(not point and not caption and not attached and marker==afterStop,"new calls restored a stopped marker")
             tick(1,"down") tick(4)
             assert(point and caption and not attached and not v.observedLock())
             print("PASS stop survives new calls and automatic scrolling until deliberate navigation",chinese,legacy)
@@ -1340,7 +1384,6 @@ local function cycle(chinese, legacy, store)
             checkPoint(164,-500)
             print("PASS 300 m and 180 s limits, hover restored without changing call",chinese,legacy)
         elseif store.gbw_calls_v1 then
-            slot=0
             entities[a].x,entities[b].y=2,2
             tick(12)
             nativeHints(2,false,"pin")
@@ -1350,7 +1393,7 @@ local function cycle(chinese, legacy, store)
             checkPoint(choice.wx,choice.wy)
             tick(1,"down") tick(12)
             local other=recorded(2)
-            assert(other~=choice and not highlighted and writes==0)
+            assert(other~=choice and not attached and writes==0)
             checkPoint(other.wx,other.wy)
             tick(1,"accept") tick(3)
             nativeHints(2,true,"pin")
@@ -1361,22 +1404,22 @@ local function cycle(chinese, legacy, store)
             tick(1,"back") tick(5)
             front=false
             handsOff(15,nil,"saved point on foot")
-            assert(v.observedLock()==other and not attached and blipStyle==style and not highlighted and writes==0)
+            assert(v.observedLock()==other and not attached and blipStyle==style and writes==0)
             checkPoint(other.wx,other.wy)
             px,py,pz=other.wx,other.wy,other.wz-40
             tick(21)
-            assert(v.observedLock()==other and not highlighted)
+            assert(v.observedLock()==other and not attached)
             tick(15)
             assert(not point and not caption and not v.observedLock() and owner==0)
             front=true
             launch=true
             tick(8)
             choice=recorded(2)
-            assert(not point and not highlighted)
+            assert(not point and not caption and not attached)
             tick(1,"down") tick(2)
             tick(1,"up") tick(2)
             checkPoint(choice.wx,choice.wy)
-            assert(not highlighted)
+            assert(blipStyle==preview and not attached)
         else
             tick(7)
             assert(not point and writes==0)
@@ -1390,15 +1433,16 @@ local function cycle(chinese, legacy, store)
             tick(1,"down") tick(9)
             checkPoint(124,-440)
             assert(recorded(2).handle==b and marker==91)
-            py,slot=-470,1
+            py=-470
             tick(4)
-            assert(highlighted==b and blipStyle==preview and not v.observedLock())
+            checkPoint(124,-440)
+            assert(not attached and blipStyle==preview and not v.observedLock())
             tick(1,"back")
-            assert(not point and not caption and not highlighted,"Back leaked cursor guidance onto the desktop")
+            assert(not point and not caption and not attached,"Back leaked cursor guidance onto the desktop")
             tick(4)
             front=false
             handsOff(12,nil,"browsing without a pin")
-            assert(not point and not caption and not highlighted)
+            assert(not point and not caption and not attached)
             front,launch=true,true
             tick(9)
             if recorded(2).handle~=b then tick(1,"down") tick(3) end
@@ -1409,27 +1453,24 @@ local function cycle(chinese, legacy, store)
             py=-500
             tick(1,"back") tick(5)
             front=false
-            slot=1
             entities[a].x=1
             handsOff(312,"accept","guided on foot for 31 seconds")
-            assert(not highlighted and writes==1)
+            assert(not attached and writes==1)
             checkPoint(124,-440)
             py=-470
             handsOff(9,"accept","30 m at the boundary")
-            assert(highlighted==b)
+            checkPoint(124,-440)
             entities[b].y=60.001
             tick(10)
-            assert(not highlighted)
+            checkPoint(124,-440)
             entities[b].y=55
             tick(10)
-            assert(highlighted==b)
             checkPoint(124,-440)
             ringing=true
-            tick(4) assert(not highlighted)
+            tick(4) checkPoint(124,-440)
             ringing=false
-            tick(4) assert(highlighted==b)
-            slot=-1
-            tick(4) assert(not highlighted)
+            tick(8) checkPoint(124,-440)
+            assert(not attached and blipStyle==style and writes==1)
             entities[b].flag="call"
             tick(18)
             entities[b].flag=nil
@@ -1445,25 +1486,27 @@ local function cycle(chinese, legacy, store)
             checkPoint(124,-445)
             assert(not attached and blipStyle==style)
             tick(1,"extra") tick(4)
-            assert(not point and not caption and not highlighted and not v.observedLock())
+            assert(not point and not caption and not attached and not v.observedLock())
             nativeHints(2,false,"track")
             tick(1,"down") tick(3)
             tick(1,"up") tick(3)
             checkPoint(124,-445)
             toggle("nearby",true) tick(8)
-            assert(not point and not caption and not highlighted)
+            assert(not point and not caption and not attached)
             toggle("nearby",false) tick(12)
             checkPoint(124,-445)
-            py,slot=-470,0
-            tick(10) assert(highlighted==b)
+            py=-470
+            tick(10) checkPoint(124,-445)
+            assert(blipStyle==preview and not attached)
             assert(writes==2 and #store.gbw_calls_v1==1)
             local data=store.gbw_calls_v1[1]
             assert(string.find(data,"62,124,-445,10\n",1,true) and string.find(data,"62,164,-500,10\n",1,true))
         end
         for i=#cleanup,1,-1 do cleanup[i]("reload") end
-        assert(not unexpected and not point and not caption and not highlighted and owner==0 and not next(prompts))
+        assert(not focusViolation, focusViolation)
+        assert(not unexpected and not point and not caption and not attached and owner==0 and not next(prompts))
         assert(not style and not preview and not portrait,"leaked bird marker resources")
-        print("PASS integrated hover guidance, fixed call origins, 30 m Focus and saved positions",chinese,legacy,writes)
+        print("PASS integrated hover guidance, fixed call origins and saved positions",chinese,legacy,writes)
         return
     end
     if #resident >= 1 and borrowed then
@@ -1870,10 +1913,16 @@ local function cycle(chinese, legacy, store)
         positionAt(distant,144,-500,10)
         voiceTick+=500
         tick(5)
-        assert(recorded(3)==distant)
-        positionAt(distant,156,-500,10)
+        local _,sites=recorded(4)
+        local other
+        for _,r in ipairs(sites) do
+            if r.kind=="distant" and r~=distant then other=r end
+        end
+        assert(other and not other.handle)
+        positionAt(other,156,-500,10)
+        positionAt(distant,144,-500,10)
         gbwTest = {j=6000,b=gbwTest.b,age=1450}
-        tick(310) retained(3)
+        tick(310) retained(4)
         v.resetHistoryFixture()
         gbwTest = {}
         print("PASS GBW source identity, repeated packets, disconnect, new playback and position-only source")
@@ -2379,6 +2428,7 @@ local function cycle(chinese, legacy, store)
     assert(tile == nil and owner == 0 and drops == made and targets[3] == 7)
     print("PASS 83 models, 75 species, 103 simultaneous individuals capped at 30, no obsolete UI rows, native actions, silent owl, x4 opt-in overlay, recovery, interruption, handover", chinese, legacy, "peak sprites",peak, "surfaces released", drops)
 end
+if borrowed and not make_peer0 then cycle(false,false,{distant=true}) end
 cycle(false, false)
 cycle(true, false)
 cycle(true, true)
@@ -2401,3 +2451,5 @@ if not make_peer0 then
     cycle(false,false,store)
     cycle(true,true,store)
 end
+assert(not focusViolation, focusViolation)
+print("PASS no native Focus reads or animal highlight changes, including unload")

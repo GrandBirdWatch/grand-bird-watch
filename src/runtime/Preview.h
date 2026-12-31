@@ -180,7 +180,9 @@ struct Preview {
         motionStatus(info,kind,clip);
     }
     static void remove(Entity e,U kind=0) {
-        if(!matchesBird(e,kind)) return;
+        if(!matchesBird(e,kind) || !invoke<bool>(Ent::IS_ENTITY_A_PED,e) ||
+           PED::IS_PED_A_PLAYER(e) || ENTITY::IS_ENTITY_ATTACHED(e) ||
+           ENTITY::IS_ENTITY_DEAD(e) || invoke<bool>(N::PED::_IS_PED_DYING,e)) return;
         invoke<void>(N::TASK::CLEAR_PED_TASKS_IMMEDIATELY,e,false,false);
         invoke<void>(N::PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS,e,false);
         invoke<void>(N::FLOCK::_ALLOW_ANIMAL_WILD_BEHAVIOUR,e,true);

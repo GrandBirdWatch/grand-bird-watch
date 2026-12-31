@@ -86,3 +86,9 @@ content is outside the project's software license. Keep local builds private.
 ## Chinese Blackbird field recordings
 
 Chinese Blackbird recordings © Bo Shunqi 薄顺奇. Songs include [Shanghai Zoo XC1180530](assets/audio/blackbird/XC1180530.md), [Kunming XC1172794](assets/audio/blackbird/XC1172794.md), [Songjiang XC1174967](assets/audio/blackbird/XC1174967.md) and [Minhang XC1104727](assets/audio/blackbird/XC1104727.md). The three alarm excerpts come from [Haiwan Forest Park XC1136970](assets/audio/blackbird/XC1136970.md). Each credit links to the original recording and documents the cuts, fades and normalization. These excerpts and their audiovisual adaptations are licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Noncommercial use only.
+
+## Windows player setup
+
+Grand Bird Watch adapts the batch files, progress display, launcher search and session checks from [Enhanced Trucks](https://github.com/GrandBirdWatch/enhanced-trucks). Its setup UI derives from [Leonida Outfitters](https://github.com/SirReborn/leonida-outfitters/tree/597b7e9f407794fe20122b2c9b797ff09f474658), copyright 2026 SirReborn, under [separate terms](https://github.com/SirReborn/leonida-outfitters/blob/597b7e9f407794fe20122b2c9b797ff09f474658/TERMS.md). The Enhanced Trucks attribution records the author's permission for that project. The upstream files retain their own copyright.
+
+The player archive uses the unmodified [CPython 3.12.10 embeddable Windows distribution](https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip) and [vicerpf 0.7.0](https://github.com/0x000NULL/vicerpf/releases/tag/v0.7.0) by Ethan Aldrich. See `setup/python/LICENSE.txt`, `setup/vicerpf/LICENSE` and `setup/vicerpf/THIRD_PARTY_NOTICES.md` in the ZIP. The seven table deltas require the player's own game files.

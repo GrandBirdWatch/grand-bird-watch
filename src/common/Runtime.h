@@ -9,10 +9,14 @@ inline vise_target_image_info_v1 image{};
 // Both VISE hosts expose the same 1.0.2.1 title span. Native LMB 0.9.1
 // appends its own sections. Never treat those sections as title data.
 inline constexpr uint64_t titleBytes = 0x0b06d000u;
+inline constexpr uint64_t tequilaPCBytes = 0x0b073000u;
 inline constexpr uint64_t lmb091Bytes = 0x0b545000u;
 inline bool supportedImage() {
-    return image.base_address && image.coff_timestamp == 0x6af783d4u &&
-           (image.image_size == titleBytes || image.image_size == lmb091Bytes);
+    if (!image.base_address || image.coff_timestamp != 0x6af783d4u) return false;
+#ifdef GBW_TEQUILA_NATIVE
+    if (image.image_size == tequilaPCBytes) return true;
+#endif
+    return image.image_size == titleBytes || image.image_size == lmb091Bytes;
 }
 inline vise_str_view_t view(const char *s) { return {s, std::strlen(s)}; }
 

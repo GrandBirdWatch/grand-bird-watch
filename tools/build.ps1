@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory)][string]$Vicerpf,
     [Parameter(Mandatory)][string]$Names,
     [string]$Zig = "zig",
-    [string]$Output = "$PSScriptRoot\..\dist\Grand-Bird-Watch"
+    [string]$Output = "$PSScriptRoot\..\build\standard"
 )
 $ErrorActionPreference = "Stop"
 $env:PYTHONUTF8 = "1"

@@ -26,8 +26,14 @@ NOTICES = (
     "assets/audio/blackbird/XC1136970.md", "assets/audio/blackbird/XC1172794.md",
     "assets/audio/blackbird/XC1174967.md", "assets/audio/blackbird/XC1104727.md",
 )
+README_MEDIA = (
+    *(f"docs/brand/{label}{lang}.svg" for label in ("install", "controls", "uninstall") for lang in ("", "-zh")),
+    "docs/art/grand-bird-watch-poster-v3.jpg",
+    *(f"docs/screenshots/{photo}.jpg" for photo in (
+        "bird-id-keyboard", "bird-id-gamepad", "night-heron", "blackbird", "nightjar")),
+)
 GUIDES = (
-    "README.md", "README.zh-CN.md", "docs/art/grand-bird-watch-poster-v3.png",
+    "README.md", "README.zh-CN.md", *README_MEDIA,
     "docs/Gameplay.md", "docs/BirdID.zh-CN.md", "docs/FieldTest.zh-CN.md",
     "docs/MotionReferences.zh-CN.md", "docs/Development.md", "docs/Adding-a-bird.zh-CN.md",
 )
@@ -100,7 +106,9 @@ SINGLE = [{name for name in paths if name not in (PLUMAGE, PHONE_MENU, PHONE_HOM
 # never shipped the new species, so derive their receipts from SINGLE.
 LEGACY = [(paths - PREY) | RETIRED for paths in SINGLE]
 MIN_VISE = (0, 9, 5)
-HOSTS = {"vodka.exe": "VODKA", "larp.exe": "LMB"}
+HOSTS = {f"{stem}{variant}.exe": label
+         for stem, label in (("vodka", "VODKA"), ("vodka-continued", "VODKA Continued"), ("larp", "LMB"))
+         for variant in ("", "-znver5")}
 RELOAD_HINT = ("If a switch is pending, use Grand Bird Watch > Mod maintenance > "
                "Reload Grand Bird Watch only (只重载观鸟模组, formerly Reload GBW Only). Avoid global reload.")
 # Only this same-size card change is safe to publish over a mounted stream.
@@ -230,18 +238,21 @@ def supported_vise(version):
 def runner_exe(root):
     # Never infer a runtime from vise_core.dll alone. LMB 0.9 can leave an
     # older VISE installation in bin/ while running only the root larp.exe.
-    if root.name.lower() == "bin" and (root.parent / "larp.exe").is_file():
+    if root.name.lower() == "bin" and any((root.parent / n).is_file() for n in HOSTS if n.startswith("larp")):
         raise ValueError("Native LMB uses the folder containing larp.exe, not its bin folder")
     matches = [exe for exe in HOSTS if checked(root, exe).is_file()]
-    require(len(matches) == 1, "Select one runner folder containing vodka.exe or native LMB larp.exe")
+    require(len({name.split("-")[0].split(".")[0] for name in matches}) == 1
+            and not (root / "tequila.exe").exists(), "Select one runner folder containing vodka.exe or native LMB larp.exe")
     return matches[0]
 
 
-def runner_ready(root, live=False):
-    exe = runner_exe(root)
+def runner_ready(root, live=False, *, native_tequila=False):
+    # Tequila has its own controller, registry, texture and grid providers.
+    # The generic manage() command must never put a standard package there.
+    exe = "tequila.exe" if native_tequila else runner_exe(root)
     problems = []
     required = [
-        (exe, HOSTS[exe] + " runner"),
+        (exe, HOSTS.get(exe, "Tequila Native") + " runner"),
         ("xinput1_4.dll", "VISE entry proxy"),
         ("vise_core.dll", "VISE core"),
         ("plugins/vise-vfs.asi", "VFS for models and shared tables"),
@@ -257,7 +268,9 @@ def runner_ready(root, live=False):
         ("scripts/lib/prompt_helpers.luau", "game_ui dependency"),
         ("scripts/lib/list_menu_helpers.luau", "game_ui dependency"),
     ]
-    if exe == "larp.exe":
+    if native_tequila and live:
+        required.extend((("native/tequila.exe", "Native child"), ("native/tequila_native.dll", "Native runtime")))
+    if exe.startswith("larp"):
         required.append(("larp_runtime.dll", "native LMB runtime"))
     settings = read_settings(checked(root, "vise.ini"), "vise")
     for key, expected in (("plugins_dir", "plugins"), ("scripts_dir", "scripts")):
@@ -447,14 +460,21 @@ def publish(root, package_dir, records, old=None, merged=None):
 LINK_RECORD = "Kingfisher-ttdb-link.json"
 
 
-def lmb_game_root(root):
+def lmb_game_root(root, selected=None):
     # VISE 1.1.0 probes VISE_GAME_DIR before LARP_GAME_DIR. LMB supplies
     # the latter on launch, but a management shell may lack either variable.
     # The launcher path is offline evidence only. check-log still requires
     # the active process and the texture provider's actual reads.
-    hint = checked(root, "larp-game-dir.txt")
-    configured = hint.read_text(encoding="utf-8-sig").strip().strip('"') if hint.is_file() else ""
-    for value in (os.getenv("VISE_GAME_DIR"), os.getenv("LARP_GAME_DIR"), configured):
+    locations = [os.getenv("VISE_GAME_DIR"), os.getenv("LARP_GAME_DIR")]
+    for name in ("larp-game-dir.txt", "game-dir.txt"):
+        hint = checked(root, name)
+        if hint.is_file():
+            with hint.open(encoding="utf-8-sig") as f:
+                locations.append(f.readline().strip().strip('"'))
+    # Before first launch no hint or child environment may exist. The setup
+    # UI validates the selected game separately. Never override a known pool.
+    locations.append(selected)
+    for value in locations:
         if not value or not Path(value).is_absolute():
             continue
         for parent in ("", "game", "GTA6", "content"):
@@ -466,8 +486,8 @@ def lmb_game_root(root):
 
 
 def pool_location(root, game=None):
-    if runner_exe(root) == "larp.exe":
-        folder = lmb_game_root(root)
+    if runner_exe(root).startswith("larp"):
+        folder = lmb_game_root(root, game)
         if game:
             require((folder / STORE).samefile(game / STORE), f"VISE finds another game at {folder}")
         # Native LMB needs no data/ttdb junction in the external runner.

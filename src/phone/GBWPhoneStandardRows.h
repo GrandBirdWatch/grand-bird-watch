@@ -76,7 +76,11 @@ struct Panel {
         // Keep the requested game language independently of the font fallback.
         // A temporarily unavailable native must not make a fallback permanent.
         const unsigned requested=readLanguage(gameLanguage);
+#ifdef GBW_TEQUILA_NATIVE
+        const bool fontChanged=gbwglyph::refresh();
+#else
         const bool fontChanged=gbwglyph::refresh(true);
+#endif
         const unsigned l=gbwglyph::language(requested);
         auto label=[l](unsigned n){return gbwglyph::safe(gbwmenu::label(n)[l],l);};
         auto hint=[l](unsigned n){return gbwglyph::safe(gbwmenu::hint(n,l),l);};

@@ -410,7 +410,7 @@ $game = 'D:\Games\GTA VI'
 $runner = 'D:\VODKA'
 $tool = 'D:\Tools\vicerpf.exe'
 $names = 'D:\Tools\names.txt'
-$out = Join-Path $PWD ("dist/birds-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$out = Join-Path $PWD ("build/birds-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 python -B tools/manage.py check --runner $runner --game $game
 if ($LASTEXITCODE) { throw 'Verify the existing external installation first.' }
 .\Setup.ps1 -Game $game -Vicerpf $tool -Names $names -Output $out -BuildOnly

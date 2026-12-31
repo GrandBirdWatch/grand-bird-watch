@@ -23,6 +23,8 @@
 *.dds
 *.glb
 *.jpg
+!/docs/screenshots/*.jpg
+!/docs/art/grand-bird-watch-poster-v3.jpg
 *.png
 !/docs/art/grand-bird-watch-poster-v3.png
 !/assets/fonts/gbw_glyphs_18_f7539447.png
