@@ -100,7 +100,7 @@ class LiveSetup(unittest.TestCase):
         self.log = self.root / "vise.log"
         self.enterContext(patch.object(live, "TIMEOUT", 0))
         self.query = self.enterContext(patch.object(S, "session"))
-        self.version = "0.8.0-alpha.13"
+        self.version = "0.8.0"
 
     def prepare(self, native=False, old_version=None):
         files = set(k.ALL)

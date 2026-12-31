@@ -42,7 +42,7 @@ Select the blackbird icon on your in-game phone to open **Bird ID**. It recogniz
 
 You’ll need 64-bit Windows, GTA VI 1.0.2.1 and a supported launcher with [VISE](https://github.com/letilav0/VISE/releases).
 
-1. **[Open the Grand Bird Watch releases page](https://github.com/GrandBirdWatch/grand-bird-watch/releases)**. Under **Assets**, download `Grand-Bird-Watch-0.8.0-alpha.13-Windows-x64.zip`. If you only see **Source code**, the player ZIP for that release isn’t available yet.
+1. **[Open the Grand Bird Watch releases page](https://github.com/GrandBirdWatch/grand-bird-watch/releases)**. Under **Assets**, download `Grand-Bird-Watch-0.8.0-Windows-x64.zip`. If you only see **Source code**, the player ZIP for that release isn’t available yet.
 2. Right-click the ZIP and choose **Extract All**. Pick a folder outside the game and launcher folders. You can delete the extracted folder after installation, including its installation log and upgrade backups. Extract the ZIP again to [uninstall](#uninstall).
 3. Double-click **Install.bat**. Select your launcher from the list, even if only one appears. Check the folder and enter **Y** to confirm. If asked, select your GTA VI folder. Wait for **DONE**.
 

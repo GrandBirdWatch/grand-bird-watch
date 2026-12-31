@@ -42,7 +42,7 @@
 
 需要 64 位 Windows、GTA VI 1.0.2.1 和装有 [VISE](https://github.com/letilav0/VISE/releases) 的受支持启动器。
 
-1. **[打开 Grand Bird Watch 发布页](https://github.com/GrandBirdWatch/grand-bird-watch/releases)**，在 **Assets** 下找 `Grand-Bird-Watch-0.8.0-alpha.13-Windows-x64.zip`。如果只有 **Source code**，该版本还没有玩家包。
+1. **[打开 Grand Bird Watch 发布页](https://github.com/GrandBirdWatch/grand-bird-watch/releases)**，在 **Assets** 下找 `Grand-Bird-Watch-0.8.0-Windows-x64.zip`。如果只有 **Source code**，该版本还没有玩家包。
 2. 右键选择「全部解压」，放在游戏和启动器目录之外。安装完成后可以删除解压文件夹，其中的安装记录和升级备份也会一起删除。以后[卸载](#uninstall)时可重新解压。
 3. 双击 **Install.bat**。从列表中选择启动器，即使只找到一个也要选。核对目录后输入 **Y** 确认。如果提示选择游戏目录，选 GTA VI 所在文件夹。看到 **DONE** 就装好了。
 

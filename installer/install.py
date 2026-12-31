@@ -20,13 +20,15 @@ PREVIOUS_V20 = "5cc4e65256bdb3dae541794673a090920c490b4c326362798edb11ba90e90444
 PREVIOUS_V20_PHONE = "30f439348698a97c03a06428c2d91bd4980edaafb6cb74ce732a51b89983da52"
 NO_FOCUS = "5d595326e4a44e84b83617caf87be51024918f167ba07f3678a267b5cdb0aa88"
 NO_FOCUS_PHONE = "442fcf6f22b777c58bdf2a29cb977cdb25252387dd263f32e17145a7e8c8ad9f"
+PREVIOUS_CONTROLLER_ARCHIVE = "5deb87d8cebac9b8746f9a06e86fc7c4098fe815adcdbdf9c2b023de5d66ac21"
+PREVIOUS_CONTROLLER = "527e26b670b42477eaed2620d7359deb89d9334b3daeae3b351f1a39b4ffb1a3"
 LEGACY_PLUGINS = {
     k.PLUGIN: "0f513f794e22a1b554ebde9ff5a468e093f58213294af4341c7a2aa7b6360707",
     k.PHONE_MENU: "160a353913ac3f12162affe00b4c5b47a28aed7fd9db71bbebd9c4194f64c597",
 }
 OLD_PHONE = "scripts/KingfisherBirdID_App00000000019.luau"
 PHONE = "scripts/KingfisherBirdID_App000000000020.luau"
-NATIVE_VERSION = "0.8.0-alpha.13+tequila.7"
+NATIVE_VERSION = "0.8.0+tequila.7"
 
 def verify_native_host(root, session):
     # Tequila prepares its native child on first launch. Accept any build
@@ -69,11 +71,13 @@ def installed(root, receipt, catalog, current):
     require(isinstance(info, dict), "Unknown GBW installation record. Original files preserved.")
     if receipt == NATIVE_RECEIPT:
         require(set(info) == {"root", "ids", "archive"} and Path(info["root"]) == root and
-                info["archive"] in (PREVIOUS, PREVIOUS_V20, NO_FOCUS, catalog["archive"]),
+                info["archive"] in (PREVIOUS, PREVIOUS_V20, NO_FOCUS, PREVIOUS_CONTROLLER_ARCHIVE, catalog["archive"]),
                 "Unknown Tequila bundle. Keep its existing installation and use a compatible GBW package.")
         records = current
         if info["archive"] == PREVIOUS:
             records = previous_native(current)
+        elif info["archive"] == PREVIOUS_CONTROLLER_ARCHIVE:
+            records = {**current, k.PLUGIN: PREVIOUS_CONTROLLER}
         elif info["archive"] in (PREVIOUS_V20, NO_FOCUS):
             records = {**current, **LEGACY_PLUGINS,
                        PHONE: NO_FOCUS_PHONE if info["archive"] == NO_FOCUS else PREVIOUS_V20_PHONE}
