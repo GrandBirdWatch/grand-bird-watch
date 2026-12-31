@@ -28,38 +28,13 @@ OLD_PHONE = "scripts/KingfisherBirdID_App00000000019.luau"
 PHONE = "scripts/KingfisherBirdID_App000000000020.luau"
 NATIVE_VERSION = "0.8.0-alpha.13+tequila.7"
 
-# The Tequila controller, its texture provider and its grid bridge are a set.
-# Keep the tested VISE integration out of generic or mixed launcher trees.
-NATIVE_HOST = {
-    "tequila.exe": "a66959132ced9b140ac7fb92a4d37578949227238c0cb5080751b906bed7dd1a",
-    "native/tequila.exe": "87727e60d35e6ed9d9d68d0b9e2c795c97054a3d9170c09aab33e7d96e698b14",
-    "native/tequila_native.dll": "c691fb3a883b64655e2dca88e5d277a3f96446f465f45575b7fc392e3e96ef1e",
-    "vise_core.dll": "a6651556d28a47e885c646d39a0126f80bf26df468030cbd034b14ec56a455a9",
-    "plugins/vise-vfs.asi": "d143925cc244fe4201f402201348c50ff61c713034af8b404c506adb28b62a9f",
-    "plugins/vise-luau.asi": "ef5f02fe979e9c710a0e7053baea1f783dfbf9b8a508637ea6a77ac6a59354c3",
-    "plugins/vise-menu.asi": "86f99490b0fba2d9e6a101ab8466478aa1923494486e96dd6968b8d673ce7109",
-    "plugins/vise-textures.asi": "a9ae49e05d2fb6021badfab1dd6d779444023d4b58d41bb3caa7931f04ce5f08",
-    "scripts/lib/game_ui.luau": "4872cc3b3cc1cb414fcf9c06b5a89ff8a98559f49a2df7664a13400e236d114c",
-}
-
-
-# The rc2 update ships a matched wrapper and native bridge. The VISE files
-# and generated game image are identical across both supported host builds.
-RC2_HOST = {
-    "tequila.exe": "9d8de7e2c9a08b100f05ed02dd672565a02a66a2fa8a500e519acfcf20f93aca",
-    "native/tequila_native.dll": "36764f3cddb7d62417f56d47cd5c539e9624780074d3c5557847b29c488b4ff4",
-}
-
-
 def verify_native_host(root, session):
-    matches = [NATIVE_HOST, {**NATIVE_HOST, **RC2_HOST}]
-    for name in NATIVE_HOST:
+    # Tequila prepares its native child on first launch. Accept any build
+    # with the required files, keeping the path protections for both images.
+    for name in ("native/tequila.exe", "native/tequila_native.dll"):
         f = tx.safe(root, name)
-        if name.startswith("native/") and not session and not f.exists():
-            continue  # Tequila prepares its native child on first launch.
-        actual = k.digest(f) if f.is_file() else None
-        matches = [host for host in matches if host[name] == actual]
-        require(matches, f"Incompatible Tequila Native build ({name}). Use a matching GBW release. Existing files preserved.")
+        if session or f.exists():
+            require(f.is_file() and f.stat().st_size, f"Missing or empty Tequila component: {name}")
 
 
 def read_catalog(folder):
@@ -224,10 +199,6 @@ def run(folder, root, game, removing, session, progress, *, work=None):
             require((game / k.STORE).is_file(), "Missing GTA VI stock texture pool. Check the selected game.")
             seed = seed_calls(root, old)
         else:
-            if k.runner_exe(root).startswith("larp"):
-                version = json.loads((root / "vise-bundle.json").read_text("utf-8-sig"))["version"]
-                require(tuple(map(int, version.lstrip("v").split("+")[0].split("."))) >= (1, 1, 0),
-                        "Native LMB requires VISE 1.1.0 or later.")
             pool = k.pool_location(root, game)
             require(not (pool and old), "Existing texture pool link missing. Keep the current installation intact.")
         new = dict(current)

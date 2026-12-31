@@ -25,28 +25,18 @@ def ok():
 
 
 class TequilaHostTests(unittest.TestCase):
-    def test_known_pairs_only(self):
-        original = install.NATIVE_HOST
-        rc2 = {**original, **install.RC2_HOST}
+    def test_native_host_checks_files_without_version_pins(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            for name in original:
-                tx.put(root, name, b"test host")
-            observed = dict(original)
-            with patch.object(k, "digest", side_effect=lambda f: observed[f.relative_to(root).as_posix()]):
-                for pair in (original, rc2):
-                    observed.update(pair)
-                    install.verify_native_host(root, None)
-                    install.verify_native_host(root, True)
-                for key in install.RC2_HOST:
-                    observed.update(rc2)
-                    observed[key] = original[key]
-                    with self.assertRaisesRegex(ValueError, "Incompatible Tequila"):
-                        install.verify_native_host(root, None)
-                observed.update(rc2)
-                observed["vise_core.dll"] = "0" * 64
-                with self.assertRaisesRegex(ValueError, "vise_core"):
-                    install.verify_native_host(root, None)
+            install.verify_native_host(root, None)
+            with self.assertRaisesRegex(ValueError, "Missing or empty"):
+                install.verify_native_host(root, True)
+            for name in ("native/tequila.exe", "native/tequila_native.dll"):
+                tx.put(root, name, b"custom launcher build")
+            install.verify_native_host(root, True)
+            (root / "native/tequila_native.dll").write_bytes(b"")
+            with self.assertRaisesRegex(ValueError, "Missing or empty"):
+                install.verify_native_host(root, True)
 
 
 class NativeV20Transaction(unittest.TestCase):

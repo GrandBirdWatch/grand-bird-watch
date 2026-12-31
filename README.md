@@ -49,11 +49,9 @@ You’ll need 64-bit Windows, GTA VI 1.0.2.1 and a supported launcher with [VISE
 **Updating?** Extract the new ZIP and double-click **Install.bat** inside. If the installer reports that it can’t switch a resource in use, it keeps your current version.
 
 <details>
-<summary>Supported launchers and VISE versions</summary>
+<summary>Supported launchers</summary>
 
-- VODKA and VODKA Continued require VISE 0.9.5 or later.
-- Native LMB requires VISE 1.1.0 or later.
-- Tequila Native PC uses its bundled build of VISE 1.2.2.
+Works with Tequila Native PC, LMB, VODKA and VODKA Continued with VISE.
 
 The same ZIP includes Python and the installation tools for all four launchers. Once you have the ZIP and VISE, even the first install works offline. The installer leaves incompatible bundles untouched.
 

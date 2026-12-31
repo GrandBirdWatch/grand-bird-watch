@@ -105,7 +105,6 @@ SINGLE = [{name for name in paths if name not in (PLUMAGE, PHONE_MENU, PHONE_HOM
 # Earlier installs used the original prey slot and population table. They
 # never shipped the new species, so derive their receipts from SINGLE.
 LEGACY = [(paths - PREY) | RETIRED for paths in SINGLE]
-MIN_VISE = (0, 9, 5)
 HOSTS = {f"{stem}{variant}.exe": label
          for stem, label in (("vodka", "VODKA"), ("vodka-continued", "VODKA Continued"), ("larp", "LMB"))
          for variant in ("", "-znver5")}
@@ -228,13 +227,6 @@ def read_settings(config, section_name):
     return settings
 
 
-def supported_vise(version):
-    if not isinstance(version, str):
-        return False
-    match = re.fullmatch(r"v?([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})(?:\+[0-9A-Za-z.-]+)?", version)
-    return match is not None and tuple(map(int, match.groups())) >= MIN_VISE
-
-
 def runner_exe(root):
     # Never infer a runtime from vise_core.dll alone. LMB 0.9 can leave an
     # older VISE installation in bin/ while running only the root larp.exe.
@@ -306,10 +298,9 @@ def runner_ready(root, live=False, *, native_tequila=False):
             bundle = None
         if not isinstance(bundle, dict):
             problems.append("Invalid vise-bundle.json.")
-        elif (not supported_vise(bundle.get("version")) or bundle.get("target_build") != "1.0.2.1"
+        elif (not isinstance(bundle, dict) or bundle.get("target_build") != "1.0.2.1"
               or bundle.get("platform", "windows-x64") != "windows-x64"):
-            versions = ".".join(map(str, MIN_VISE)) + " or later"
-            problems.append(f"Wrong VISE bundle. Expected Windows x64 VISE {versions} for GTA VI 1.0.2.1.")
+            problems.append("Wrong VISE bundle. Expected Windows x64 for GTA VI 1.0.2.1.")
     else:
         problems.append("Missing vise-bundle.json.")
 

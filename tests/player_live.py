@@ -83,13 +83,11 @@ def exercise(package, work, exe, player, live, helpers, catalog):
     if exe in session.LMB_EXES:
         (root / "larp_runtime.dll").write_bytes(b"native LMB")
         (root / "larp-game-dir.txt").write_text(str(game), encoding="utf-8-sig")
-    host_hashes = {}
     if native:
-        for name in player.NATIVE_HOST:
+        for name in ("native/tequila.exe", "native/tequila_native.dll"):
             file = player.tx.safe(root, name)
             file.parent.mkdir(exist_ok=True, parents=True)
             file.write_bytes(("mock host " + name).encode())
-            host_hashes[name] = k.digest(file)
     image = root / ("native/tequila.exe" if native else exe)
     journal = root / "scripts/.data/player.json"
     journal.parent.mkdir()
@@ -131,8 +129,7 @@ def exercise(package, work, exe, player, live, helpers, catalog):
         with log.open("a", encoding="utf-8") as out:
             out.write(text + "\n")
 
-    with (patch.object(session, "_processes", return_value=(proc,)) as query,
-          patch.dict(player.NATIVE_HOST, host_hashes)):
+    with patch.object(session, "_processes", return_value=(proc,)) as query:
         preserved("Live first installation unavailable")
         for name, (location, digest) in layout.items():
             src = player.tx.safe(package, location)

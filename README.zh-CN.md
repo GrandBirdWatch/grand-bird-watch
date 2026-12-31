@@ -49,11 +49,9 @@
 **升级**　解压新包，双击里面的 **Install.bat**。如果安装程序提示有游戏资源暂时无法切换，原来的版本会保留。
 
 <details>
-<summary>支持的启动器和 VISE 版本</summary>
+<summary>支持的启动器</summary>
 
-- VODKA、VODKA Continued 需要 VISE 0.9.5 或更高版本。
-- 原生 LMB 需要 VISE 1.1.0 或更高版本。
-- Tequila 原生 PC 版使用启动器自带的 VISE 1.2.2 适配版。
+支持搭载 VISE 的 Tequila 原生 PC 版、LMB、VODKA 和 VODKA Continued。
 
 四种启动器共用一份玩家包，内含 Python 和安装工具。备好玩家包和 VISE 后，首次安装也无需联网。遇到不兼容的整合版，安装程序会保留原状。
 

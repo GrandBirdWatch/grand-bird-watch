@@ -186,15 +186,14 @@ class Installer(unittest.TestCase):
         self.assertFalse((self.runner / k.RECEIPT).exists())
         self.assertFalse((self.runner / k.PLUGIN).exists())
 
-    def test_dependency_check_accepts_supported_vise_update(self):
+    def test_dependency_check_ignores_vise_version(self):
         manifest = self.runner / "vise-bundle.json"
-        bundle = {"version": "0.9.7", "target_build": "1.0.2.1", "platform": "windows-x64"}
-        manifest.write_text(json.dumps(bundle), encoding="utf8")
-        self.call("check-deps")
-        for version in ("0.9.5", "0.9.6", "0.9.10", "0.10.0", "1.0.0", "v0.9.5+win"):
-            self.assertTrue(k.supported_vise(version))
-        for version in ("0.9.4", "0.9.5-rc.1", "0.9", "bad", None, 7):
-            self.assertFalse(k.supported_vise(version))
+        bundle = {"target_build": "1.0.2.1", "platform": "windows-x64"}
+        for version in (None, "0.0.1", "dev", "1.0.1-rc2"):
+            if version is not None:
+                bundle["version"] = version
+            manifest.write_text(json.dumps(bundle), encoding="utf8")
+            self.call("check-deps")
         bundle["target_build"] = "2.0.0.0"
         manifest.write_text(json.dumps(bundle), encoding="utf8")
         with self.assertRaisesRegex(ValueError, "Wrong VISE bundle"):
