@@ -43,6 +43,25 @@ NATIVE_HOST = {
 }
 
 
+# The rc2 update ships a matched wrapper and native bridge. The VISE files
+# and generated game image are identical across both supported host builds.
+RC2_HOST = {
+    "tequila.exe": "9d8de7e2c9a08b100f05ed02dd672565a02a66a2fa8a500e519acfcf20f93aca",
+    "native/tequila_native.dll": "36764f3cddb7d62417f56d47cd5c539e9624780074d3c5557847b29c488b4ff4",
+}
+
+
+def verify_native_host(root, session):
+    matches = [NATIVE_HOST, {**NATIVE_HOST, **RC2_HOST}]
+    for name in NATIVE_HOST:
+        f = tx.safe(root, name)
+        if name.startswith("native/") and not session and not f.exists():
+            continue  # Tequila prepares its native child on first launch.
+        actual = k.digest(f) if f.is_file() else None
+        matches = [host for host in matches if host[name] == actual]
+        require(matches, f"Incompatible Tequila Native build ({name}). Use a matching GBW release. Existing files preserved.")
+
+
 def read_catalog(folder):
     raw = tx.safe(folder, "setup/catalog.json").read_bytes()
     require(sha256(raw).hexdigest() == CATALOG, "Package manifest changed. Extract a fresh Windows player ZIP.")
@@ -201,12 +220,7 @@ def run(folder, root, game, removing, session, progress, *, work=None):
                 and not folder.is_relative_to(game), "Choose a separate, unmodified GTA VI 1.0.2.1 game folder.")
         k.runner_ready(root, native_tequila=native)
         if native:
-            for name, digest in NATIVE_HOST.items():
-                f = tx.safe(root, name)
-                if name.startswith("native/") and not session and not f.exists():
-                    continue  # Tequila creates the child on first preparation.
-                require(f.is_file() and k.digest(f) == digest,
-                        f"Incompatible Tequila Native build ({name}). Use a matching GBW release. Existing files preserved.")
+            verify_native_host(root, session)
             require((game / k.STORE).is_file(), "Missing GTA VI stock texture pool. Check the selected game.")
             seed = seed_calls(root, old)
         else:

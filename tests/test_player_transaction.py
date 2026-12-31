@@ -24,6 +24,31 @@ def ok():
     pass
 
 
+class TequilaHostTests(unittest.TestCase):
+    def test_known_pairs_only(self):
+        original = install.NATIVE_HOST
+        rc2 = {**original, **install.RC2_HOST}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name in original:
+                tx.put(root, name, b"test host")
+            observed = dict(original)
+            with patch.object(k, "digest", side_effect=lambda f: observed[f.relative_to(root).as_posix()]):
+                for pair in (original, rc2):
+                    observed.update(pair)
+                    install.verify_native_host(root, None)
+                    install.verify_native_host(root, True)
+                for key in install.RC2_HOST:
+                    observed.update(rc2)
+                    observed[key] = original[key]
+                    with self.assertRaisesRegex(ValueError, "Incompatible Tequila"):
+                        install.verify_native_host(root, None)
+                observed.update(rc2)
+                observed["vise_core.dll"] = "0" * 64
+                with self.assertRaisesRegex(ValueError, "vise_core"):
+                    install.verify_native_host(root, None)
+
+
 class NativeV20Transaction(unittest.TestCase):
     """Exercise the same-name script migration without a packaged release or launcher."""
 
